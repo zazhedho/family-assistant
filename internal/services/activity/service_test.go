@@ -21,6 +21,7 @@ const testSpaceEditorRole = "space_editor"
 type activityRepositoryStub struct {
 	created  *domainactivity.Activity
 	listed   []domainactivity.Activity
+	listErr  error
 	filter   domainactivity.ListFilter
 	found    *domainactivity.Activity
 	updated  bool
@@ -47,7 +48,7 @@ func (s *activityRepositoryStub) Create(_ context.Context, activity *domainactiv
 
 func (s *activityRepositoryStub) List(_ context.Context, filter domainactivity.ListFilter) ([]domainactivity.Activity, error) {
 	s.filter = filter
-	return append([]domainactivity.Activity(nil), s.listed...), nil
+	return append([]domainactivity.Activity(nil), s.listed...), s.listErr
 }
 
 func (s *activityRepositoryStub) FindByIDInSpace(_ context.Context, _, _ string) (*domainactivity.Activity, error) {

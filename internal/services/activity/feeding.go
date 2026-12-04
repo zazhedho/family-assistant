@@ -190,6 +190,18 @@ func (s *service) ReportFeedingLeftover(ctx context.Context, actor domainidentit
 	event.Metadata["previous_details"] = auditedFeedingDetails(result.Previous)
 	event.Metadata["changed"] = result.Changed
 	s.writeAudit(ctx, event)
+
+	from, to, date := domainactivity.FeedingDayBounds(result.Activity.OccurredAt)
+	feedings, listErr := s.activities.List(ctx, domainactivity.ListFilter{
+		SpaceID: spaceID,
+		Kind:    "feeding",
+		From:    &from,
+		To:      &to,
+	})
+	if listErr == nil {
+		summary := domainactivity.SummarizeFeedingDay(date, feedings)
+		result.DaySummary = &summary
+	}
 	return result, nil
 }
 

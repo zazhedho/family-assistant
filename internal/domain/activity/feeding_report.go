@@ -18,9 +18,10 @@ type FeedingReportRequest struct {
 	CanMutate       func(*Activity) bool
 }
 
-// FeedingReportResult is the feeding after the report and its details before it.
+// FeedingReportResult includes the updated feeding, its previous details, and an optional day summary.
 type FeedingReportResult struct {
-	Activity Activity
-	Previous Details
-	Changed  bool
+	Activity   Activity
+	Previous   Details
+	Changed    bool
+	DaySummary *FeedingDaySummary
 }

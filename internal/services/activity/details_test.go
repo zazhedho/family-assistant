@@ -3,6 +3,7 @@ package serviceactivity
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -452,6 +453,62 @@ func TestReportFeedingLeftoverAuthorizesAndAudits(t *testing.T) {
 			t.Fatalf("error = %v calls = %d, want not found", err, repo.reportCalls)
 		}
 	})
+}
+
+func TestReportFeedingLeftoverSummarizesFeedingDay(t *testing.T) {
+	wib := time.FixedZone("WIB", 7*3600)
+	feeding := domainactivity.Activity{
+		ID: testFeeding, SpaceID: testSpace, Kind: "feeding", CreatedByMemberID: "member-1",
+		OccurredAt: time.Date(2026, 12, 3, 23, 30, 0, 0, wib),
+		Details:    domainactivity.Details{"outcome": "finished", "volume_ml": 90},
+	}
+	pending := domainactivity.Activity{
+		ID: "pending-feeding", SpaceID: testSpace, Kind: "feeding",
+		OccurredAt: time.Date(2026, 12, 3, 20, 0, 0, 0, wib),
+		Details:    domainactivity.Details{"volume_ml": 60},
+	}
+	input := dto.FeedingLeftoverInput{
+		Space: testSpace, FeedingID: testFeeding, Outcome: "finished",
+		MessageAt: time.Date(2026, 12, 4, 0, 5, 0, 0, wib),
+	}
+	for _, tc := range []struct {
+		name    string
+		listErr error
+		want    *domainactivity.FeedingDaySummary
+	}{
+		{name: "summary", want: &domainactivity.FeedingDaySummary{
+			Date: "2026-12-03", FeedingCount: 2, PreparedML: 150, DrunkML: 90, PendingML: 60,
+			Pending: []domainactivity.PendingFeeding{{ID: pending.ID, OccurredAt: pending.OccurredAt, VolumeML: 60}},
+		}},
+		{name: "list error", listErr: errors.New("db down")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, spaces, audit := ownerSetup(nil)
+			repo.reportTarget = &feeding
+			repo.reportResult = &domainactivity.FeedingReportResult{Activity: feeding, Changed: true}
+			repo.listed = []domainactivity.Activity{feeding, pending}
+			repo.listErr = tc.listErr
+			service := activityService(repo, spaces, audit)
+
+			got, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
+			if err != nil || got == nil {
+				t.Fatalf("report = %+v, err = %v", got, err)
+			}
+			filter := repo.filter
+			if filter.SpaceID != testSpace || filter.Kind != "feeding" || filter.Search != "" || filter.Limit != 0 ||
+				filter.From == nil || filter.From.Format(time.RFC3339Nano) != "2026-12-03T00:00:00+07:00" ||
+				filter.To == nil || filter.To.Format(time.RFC3339Nano) != "2026-12-03T23:59:59.999999999+07:00" {
+				t.Fatalf("list filter = %+v", filter)
+			}
+			if !reflect.DeepEqual(got.DaySummary, tc.want) {
+				t.Fatalf("day summary = %+v, want %+v", got.DaySummary, tc.want)
+			}
+			if len(audit.events) != 1 || audit.events[0].Status != domainaudit.StatusSuccess ||
+				audit.events[0].Action != domainaudit.ActionUpdate || audit.events[0].ResourceID != testFeeding {
+				t.Fatalf("audit = %+v", audit.events)
+			}
+		})
+	}
 }
 
 func TestReportFeedingLeftoverMapsTargetErrors(t *testing.T) {
