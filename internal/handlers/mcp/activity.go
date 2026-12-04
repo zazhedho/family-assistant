@@ -152,8 +152,9 @@ type FeedingLeftoverReportInput struct {
 }
 
 type FeedingLeftoverReportOutput struct {
-	Activity  domainactivity.Activity `json:"activity"`
-	Corrected bool                    `json:"corrected" jsonschema:"true only when this report changed or removed a leftover_ml, outcome or expired_ml value stored earlier; a first value or a follow-up such as finished after a leftover is not a correction"`
+	Activity   domainactivity.Activity           `json:"activity"`
+	Corrected  bool                              `json:"corrected" jsonschema:"true only when this report changed or removed a leftover_ml, outcome or expired_ml value stored earlier; a first value or a follow-up such as finished after a leftover is not a correction"`
+	DaySummary *domainactivity.FeedingDaySummary `json:"day_summary,omitempty" jsonschema:"milk totals for the WIB day of the reported feeding (drunk, expired, inferred expired, pending, prepared); absent if it could not be read"`
 }
 
 func FeedingLeftoverReport(ctx context.Context, resolver interfaceidentity.Resolver, service interfaceactivity.ServiceActivityInterface, input FeedingLeftoverReportInput) (FeedingLeftoverReportOutput, error) {
@@ -186,7 +187,7 @@ func FeedingLeftoverReport(ctx context.Context, resolver interfaceidentity.Resol
 		return FeedingLeftoverReportOutput{}, MapToolError(errors.New("activity service returned no result"))
 	}
 	corrected := result.Changed && domainactivity.FeedingReportOverwrites(result.Previous, result.Activity.Details)
-	return FeedingLeftoverReportOutput{Activity: result.Activity, Corrected: corrected}, nil
+	return FeedingLeftoverReportOutput{Activity: result.Activity, Corrected: corrected, DaySummary: result.DaySummary}, nil
 }
 
 func feedingTargetMCPError(e *domainactivity.FeedingTargetError) error {
@@ -259,7 +260,7 @@ func registerActivityTools(server *mcpsdk.Server, resolver interfaceidentity.Res
 		return ActivityUpdate(ctx, resolver, service, input)
 	})
 	addTool(server, &mcpsdk.Tool{
-		Name: "feeding_leftover_report", Description: "The ONLY way to record leftover, finished or expired milk for an existing feeding; activity_update cannot. Pass feeding_time whenever the user or the quoted message gives a time. Give leftover_ml or outcome (at least one). leftover_ml without outcome records the remaining amount and leaves the feeding open (clearing an earlier finished/expired outcome); outcome=finished means everything was drunk; outcome=expired needs expired_ml. A repeat report overwrites earlier values. Without feeding_id or feeding_time the open feedings of the last 3 hours are targeted. On ambiguous_feeding or no_feeding_match, ask the user which feeding they mean, then call again with feeding_id. corrected=true means a value from an earlier report was changed or removed (not a first value or a follow-up such as finished after a leftover).",
+		Name: "feeding_leftover_report", Description: "The ONLY way to record leftover, finished or expired milk for an existing feeding; activity_update cannot. Pass feeding_time whenever the user or the quoted message gives a time. Give leftover_ml or outcome (at least one). leftover_ml without outcome records the remaining amount and leaves the feeding open (clearing an earlier finished/expired outcome); outcome=finished means everything was drunk; outcome=expired needs expired_ml. A repeat report overwrites earlier values. Without feeding_id or feeding_time the open feedings of the last 3 hours are targeted. On ambiguous_feeding or no_feeding_match, ask the user which feeding they mean, then call again with feeding_id. corrected=true means a value from an earlier report was changed or removed (not a first value or a follow-up such as finished after a leftover). The result's day_summary holds that WIB day's milk totals.",
 	}, func(ctx context.Context, input FeedingLeftoverReportInput) (FeedingLeftoverReportOutput, error) {
 		return FeedingLeftoverReport(ctx, resolver, service, input)
 	})

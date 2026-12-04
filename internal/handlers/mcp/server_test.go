@@ -283,7 +283,7 @@ func TestHTTPHandlerDescribesFeedingLeftoverReport(t *testing.T) {
 			continue
 		}
 		description := strings.ToLower(tool.Description)
-		for _, want := range []string{"feeding_id", "ask the user", "only way", "feeding_time"} {
+		for _, want := range []string{"feeding_id", "ask the user", "only way", "feeding_time", "day_summary"} {
 			if !strings.Contains(description, want) {
 				t.Errorf("description %q lacks %q", tool.Description, want)
 			}

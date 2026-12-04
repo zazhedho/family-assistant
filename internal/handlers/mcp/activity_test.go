@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -291,6 +292,37 @@ func TestFeedingLeftoverReportHandler(t *testing.T) {
 				if in.Space != spaceID || in.FeedingID != "feeding-1" || !in.MessageAt.Equal(messageAt) || in.LeftoverML == nil || *in.LeftoverML != 10 ||
 					in.FeedingTime == nil || !in.FeedingTime.Equal(time.Date(2026, 11, 5, 1, 0, 0, 0, time.UTC)) {
 					t.Fatalf("service input = %+v", in)
+				}
+			})
+		}
+	})
+	t.Run("day summary", func(t *testing.T) {
+		for _, tt := range []struct {
+			name    string
+			summary *domainactivity.FeedingDaySummary
+		}{
+			{"available", &domainactivity.FeedingDaySummary{Date: "2026-11-05", FeedingCount: 1, PreparedML: 100, DrunkML: 90, PendingML: 10}},
+			{"unavailable", nil},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				service := &mcpActivityServiceStub{reported: &domainactivity.FeedingReportResult{DaySummary: tt.summary}}
+				out, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
+				if err != nil {
+					t.Fatalf("report: %v", err)
+				}
+				if out.DaySummary != tt.summary {
+					t.Errorf("day summary = %+v, want %+v", out.DaySummary, tt.summary)
+				}
+				data, err := json.Marshal(out)
+				if err != nil {
+					t.Fatalf("marshal report: %v", err)
+				}
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(data, &fields); err != nil {
+					t.Fatalf("decode report: %v", err)
+				}
+				if _, present := fields["day_summary"]; present != (tt.summary != nil) {
+					t.Errorf("day_summary presence = %t, want %t", present, tt.summary != nil)
 				}
 			})
 		}
