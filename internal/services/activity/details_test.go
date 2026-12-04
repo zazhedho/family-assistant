@@ -2,8 +2,8 @@ package serviceactivity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -500,8 +500,11 @@ func TestReportFeedingLeftoverSummarizesFeedingDay(t *testing.T) {
 				filter.To == nil || filter.To.Format(time.RFC3339Nano) != "2026-12-03T23:59:59.999999999+07:00" {
 				t.Fatalf("list filter = %+v", filter)
 			}
-			if !reflect.DeepEqual(got.DaySummary, tc.want) {
-				t.Fatalf("day summary = %+v, want %+v", got.DaySummary, tc.want)
+			// Compare as the MCP client sees it: equal instants with the same offset.
+			gotJSON, _ := json.Marshal(got.DaySummary)
+			wantJSON, _ := json.Marshal(tc.want)
+			if string(gotJSON) != string(wantJSON) {
+				t.Fatalf("day summary = %s, want %s", gotJSON, wantJSON)
 			}
 			if len(audit.events) != 1 || audit.events[0].Status != domainaudit.StatusSuccess ||
 				audit.events[0].Action != domainaudit.ActionUpdate || audit.events[0].ResourceID != testFeeding {

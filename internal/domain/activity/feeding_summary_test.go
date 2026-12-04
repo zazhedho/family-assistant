@@ -18,8 +18,8 @@ func TestSummarizeFeedingDay(t *testing.T) {
 	legacy := feed("legacy", morning, Details{})
 	excessExpired := feed("excess", morning, Details{"volume_ml": 30, "outcome": "expired", "expired_ml": 50})
 	leftover := 40
-	withLeftover := PendingFeeding{ID: "leftover", OccurredAt: morning, VolumeML: 90, LeftoverML: &leftover}
-	withoutLeftover := PendingFeeding{ID: "no-status", OccurredAt: afternoon, VolumeML: 60}
+	withLeftover := PendingFeeding{ID: "leftover", OccurredAt: morning.In(wib()), VolumeML: 90, LeftoverML: &leftover}
+	withoutLeftover := PendingFeeding{ID: "no-status", OccurredAt: afternoon.In(wib()), VolumeML: 60}
 
 	tests := []struct {
 		name     string
@@ -105,5 +105,17 @@ func TestFeedingDayBounds(t *testing.T) {
 				t.Errorf("date = %q, want %q", date, "2026-12-03")
 			}
 		})
+	}
+}
+
+func TestSummarizeFeedingDayPendingTimesInWIB(t *testing.T) {
+	// The bot prints pending times as WIB HH.MM; the database returns UTC.
+	at := time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)
+	got := SummarizeFeedingDay("2026-12-03", []Activity{feed("open", at, Details{"volume_ml": 60})})
+	if len(got.Pending) != 1 {
+		t.Fatalf("pending = %+v", got.Pending)
+	}
+	if _, offset := got.Pending[0].OccurredAt.Zone(); offset != 7*60*60 || got.Pending[0].OccurredAt.Hour() != 9 || !got.Pending[0].OccurredAt.Equal(at) {
+		t.Fatalf("occurred_at = %v, want 09:00 WIB", got.Pending[0].OccurredAt)
 	}
 }

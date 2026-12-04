@@ -60,7 +60,7 @@ func SummarizeFeedingDay(date string, feedings []Activity) FeedingDaySummary {
 				summary.ExpiredML += expired
 			}
 		default:
-			pending := PendingFeeding{ID: feeding.ID, OccurredAt: feeding.OccurredAt, VolumeML: volume}
+			pending := PendingFeeding{ID: feeding.ID, OccurredAt: feeding.OccurredAt.In(wib()), VolumeML: volume}
 			if leftover, ok := toInt(feeding.Details["leftover_ml"]); ok {
 				pending.LeftoverML = &leftover
 				summary.DrunkML += max(0, volume-leftover)
