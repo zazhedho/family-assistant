@@ -104,41 +104,7 @@ func (h *HandlerUser) Register(ctx *gin.Context) {
 		return
 	}
 	if otpEnabled {
-		if strings.TrimSpace(req.OTPCode) == "" {
-			res := response.Response(http.StatusBadRequest, messages.InvalidRequest, logId, nil)
-			res.Error = response.Errors{Code: http.StatusBadRequest, Message: "otp_code is required"}
-			ctx.JSON(http.StatusBadRequest, res)
-			return
-		}
-		if h.OTPService == nil {
-			res := response.Response(http.StatusServiceUnavailable, messages.MsgSomethingWrong, logId, nil)
-			res.Error = response.Errors{Code: http.StatusServiceUnavailable, Message: registrationOTPNotConfiguredMessage}
-			ctx.JSON(http.StatusServiceUnavailable, res)
-			return
-		}
-		if err := h.OTPService.VerifyRegisterOTP(ctx.Request.Context(), req.Email, req.OTPCode); err != nil {
-			h.WriteAudit(ctx, domainaudit.AuditEvent{
-				Action:       domainaudit.ActionCreate,
-				Resource:     "user",
-				Status:       domainaudit.StatusFailed,
-				Message:      "Failed to verify registration OTP",
-				ErrorMessage: err.Error(),
-				AfterData: map[string]any{
-					"email": req.Email,
-				},
-			})
-			statusCode := http.StatusBadRequest
-			message := "invalid or expired OTP"
-			if errors.Is(err, serviceotp.ErrOTPTooManyAttempt) {
-				message = "too many OTP attempts"
-			}
-			if errors.Is(err, serviceotp.ErrOTPNotConfigured) {
-				statusCode = http.StatusServiceUnavailable
-				message = registrationOTPNotConfiguredMessage
-			}
-			res := response.Response(statusCode, messages.MsgSomethingWrong, logId, nil)
-			res.Error = response.Errors{Code: statusCode, Message: message}
-			ctx.JSON(statusCode, res)
+		if !h.verifyRegistrationOTP(ctx, logId, req) {
 			return
 		}
 		req.EmailVerified = true
@@ -184,6 +150,47 @@ func (h *HandlerUser) Register(ctx *gin.Context) {
 	res := response.Response(http.StatusCreated, "User registered successfully", logId, data)
 	logger.WriteLogWithContext(ctx, logger.LogLevelDebug, fmt.Sprintf("%s; Response: %+v;", logPrefix, utils.JsonEncode(data)))
 	ctx.JSON(http.StatusCreated, res)
+}
+
+func (h *HandlerUser) verifyRegistrationOTP(ctx *gin.Context, logId uuid.UUID, req dto.UserRegister) bool {
+	if strings.TrimSpace(req.OTPCode) == "" {
+		res := response.Response(http.StatusBadRequest, messages.InvalidRequest, logId, nil)
+		res.Error = response.Errors{Code: http.StatusBadRequest, Message: "otp_code is required"}
+		ctx.JSON(http.StatusBadRequest, res)
+		return false
+	}
+	if h.OTPService == nil {
+		res := response.Response(http.StatusServiceUnavailable, messages.MsgSomethingWrong, logId, nil)
+		res.Error = response.Errors{Code: http.StatusServiceUnavailable, Message: registrationOTPNotConfiguredMessage}
+		ctx.JSON(http.StatusServiceUnavailable, res)
+		return false
+	}
+	if err := h.OTPService.VerifyRegisterOTP(ctx.Request.Context(), req.Email, req.OTPCode); err != nil {
+		h.WriteAudit(ctx, domainaudit.AuditEvent{
+			Action:       domainaudit.ActionCreate,
+			Resource:     "user",
+			Status:       domainaudit.StatusFailed,
+			Message:      "Failed to verify registration OTP",
+			ErrorMessage: err.Error(),
+			AfterData: map[string]any{
+				"email": req.Email,
+			},
+		})
+		statusCode := http.StatusBadRequest
+		message := "invalid or expired OTP"
+		if errors.Is(err, serviceotp.ErrOTPTooManyAttempt) {
+			message = "too many OTP attempts"
+		}
+		if errors.Is(err, serviceotp.ErrOTPNotConfigured) {
+			statusCode = http.StatusServiceUnavailable
+			message = registrationOTPNotConfiguredMessage
+		}
+		res := response.Response(statusCode, messages.MsgSomethingWrong, logId, nil)
+		res.Error = response.Errors{Code: statusCode, Message: message}
+		ctx.JSON(statusCode, res)
+		return false
+	}
+	return true
 }
 
 func (h *HandlerUser) GetRegisterStatus(ctx *gin.Context) {
