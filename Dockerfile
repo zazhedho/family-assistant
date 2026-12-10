@@ -23,10 +23,12 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # Stage 2: Create the final image
 FROM alpine:3.24
 
-WORKDIR /root/
+WORKDIR /app
 
-# Install required runtime packages (tzdata for timezone support)
-RUN apk add --no-cache tzdata
+# Install runtime packages and create an unprivileged application user.
+RUN apk add --no-cache tzdata \
+    && addgroup -S app \
+    && adduser -S -G app app
 
 # Copy the built binary from the builder stage
 COPY --from=builder /app/main .
@@ -37,6 +39,8 @@ COPY migrations ./migrations
 
 # Ensure entrypoint is executable
 RUN chmod +x ./entrypoint.sh
+
+USER app
 
 # Expose port 8080 to the outside world
 EXPOSE 8080
