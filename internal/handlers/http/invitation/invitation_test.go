@@ -102,25 +102,30 @@ func (s *invitationAuditServiceStub) GetByID(context.Context, string) (dto.Audit
 }
 
 func performInvitationRequest(method, route, path, body string, scope authscope.Scope, handler gin.HandlerFunc) *httptest.ResponseRecorder {
-	return performInvitationRequestWithMeta(method, route, path, body, scope, "", "", handler)
+	return performInvitationRequestWithMeta(invitationRequestParams{method: method, route: route, path: path, body: body, scope: scope, requestID: "", userAgent: ""}, handler)
 }
 
-func performInvitationRequestWithMeta(method, route, path, body string, scope authscope.Scope, requestID, userAgent string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+type invitationRequestParams struct {
+	method, route, path, body, requestID, userAgent string
+	scope                                           authscope.Scope
+}
+
+func performInvitationRequestWithMeta(p invitationRequestParams, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Handle(method, route, func(ctx *gin.Context) {
-		ctx.Request = ctx.Request.WithContext(authscope.WithContext(ctx.Request.Context(), scope))
+	router.Handle(p.method, p.route, func(ctx *gin.Context) {
+		ctx.Request = ctx.Request.WithContext(authscope.WithContext(ctx.Request.Context(), p.scope))
 		handler(ctx)
 	})
-	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-	if body != "" {
+	req := httptest.NewRequest(p.method, p.path, bytes.NewBufferString(p.body))
+	if p.body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if requestID != "" {
-		req.Header.Set("X-Request-ID", requestID)
+	if p.requestID != "" {
+		req.Header.Set("X-Request-ID", p.requestID)
 	}
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
+	if p.userAgent != "" {
+		req.Header.Set("User-Agent", p.userAgent)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -241,7 +246,7 @@ func TestInvitationHandlersMapSafeErrorsAndRequireAuthentication(t *testing.T) {
 func TestInvitationHandlerAuditsEarlyFailureWithHTTPProvenanceAndNoBody(t *testing.T) {
 	audit := &invitationAuditServiceStub{}
 	h := NewInvitationHandler(&invitationServiceStub{}, &invitationUserRepositoryStub{}, audit)
-	rec := performInvitationRequestWithMeta(http.MethodPost, "/api/invitations/accept", "/api/invitations/accept", `{"token":"raw-secret-token","extra":"secret"}`, authscope.New("user-2", "Jane", "viewer", nil), "request-1", "invite-agent", h.Accept)
+	rec := performInvitationRequestWithMeta(invitationRequestParams{method: http.MethodPost, route: "/api/invitations/accept", path: "/api/invitations/accept", body: `{"token":"raw-secret-token","extra":"secret"}`, scope: authscope.New("user-2", "Jane", "viewer", nil), requestID: "request-1", userAgent: "invite-agent"}, h.Accept)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
 	}

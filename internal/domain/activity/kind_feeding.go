@@ -2,6 +2,8 @@ package domainactivity
 
 import "time"
 
+const fieldExpiredML = "details.expired_ml"
+
 // MaxFeedingML caps every feeding ml value (volume, leftover, expired).
 const MaxFeedingML = 100000
 
@@ -41,13 +43,13 @@ func validateFeeding(d Details) error {
 		return detailsErr("details.leftover_ml", "must not exceed volume_ml")
 	}
 	if hasVolume && hasExpired && expired > volume {
-		return detailsErr("details.expired_ml", "must not exceed volume_ml")
+		return detailsErr(fieldExpiredML, "must not exceed volume_ml")
 	}
 	if hasLeftover && hasExpired && expired > leftover {
-		return detailsErr("details.expired_ml", "must not exceed leftover_ml")
+		return detailsErr(fieldExpiredML, "must not exceed leftover_ml")
 	}
 	if outcome == OutcomeExpired && !hasExpired {
-		return detailsErr("details.expired_ml", "is required when outcome is expired")
+		return detailsErr(fieldExpiredML, "is required when outcome is expired")
 	}
 	return nil
 }

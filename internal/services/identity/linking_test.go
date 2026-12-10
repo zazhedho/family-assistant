@@ -237,7 +237,7 @@ func TestIdentityAuditSuccessAndFailureKeepFullProvenanceAndNoSecrets(t *testing
 			t.Fatalf("audit events = %#v", audit.events)
 		}
 		event := audit.events[0]
-		assertAuditProvenance(t, event, domainaudit.StatusSuccess, "identity_link_token", repo.token.ID, "http", "actor-user", "subject-user", domainidentity.ProviderHermes)
+		assertAuditProvenance(t, event, auditProvenanceWant{status: domainaudit.StatusSuccess, resource: "identity_link_token", resourceID: repo.token.ID, source: "http", actorUserID: "actor-user", subjectUserID: "subject-user", provider: domainidentity.ProviderHermes})
 		assertNoSecrets(t, event, code, repo.token.TokenHash, "bearer-secret")
 	})
 
@@ -249,7 +249,7 @@ func TestIdentityAuditSuccessAndFailureKeepFullProvenanceAndNoSecrets(t *testing
 			t.Fatal("expected issue failure")
 		}
 		event := audit.events[0]
-		assertAuditProvenance(t, event, domainaudit.StatusFailed, "identity_link_token", "", "http", "actor-user", "subject-user", domainidentity.ProviderHermes)
+		assertAuditProvenance(t, event, auditProvenanceWant{status: domainaudit.StatusFailed, resource: "identity_link_token", resourceID: "", source: "http", actorUserID: "actor-user", subjectUserID: "subject-user", provider: domainidentity.ProviderHermes})
 		assertNoSecrets(t, event, repo.token.TokenHash, "bearer-secret")
 	})
 
@@ -261,7 +261,7 @@ func TestIdentityAuditSuccessAndFailureKeepFullProvenanceAndNoSecrets(t *testing
 			t.Fatalf("link: %v", err)
 		}
 		event := audit.events[0]
-		assertAuditProvenance(t, event, domainaudit.StatusSuccess, "external_identity", "identity-1", "mcp", "actor-user", "subject-user", domainidentity.ProviderHermes)
+		assertAuditProvenance(t, event, auditProvenanceWant{status: domainaudit.StatusSuccess, resource: "external_identity", resourceID: "identity-1", source: "mcp", actorUserID: "actor-user", subjectUserID: "subject-user", provider: domainidentity.ProviderHermes})
 		assertNoSecrets(t, event, rawCode, hex.EncodeToString(hash[:]), "bearer-secret")
 	})
 
@@ -273,7 +273,7 @@ func TestIdentityAuditSuccessAndFailureKeepFullProvenanceAndNoSecrets(t *testing
 			t.Fatalf("error = %v, want invalid token", err)
 		}
 		event := audit.events[0]
-		assertAuditProvenance(t, event, domainaudit.StatusFailed, "external_identity", "", "mcp", "actor-user", "", domainidentity.ProviderHermes)
+		assertAuditProvenance(t, event, auditProvenanceWant{status: domainaudit.StatusFailed, resource: "external_identity", resourceID: "", source: "mcp", actorUserID: "actor-user", subjectUserID: "", provider: domainidentity.ProviderHermes})
 		assertNoSecrets(t, event, rawCode, hex.EncodeToString(hash[:]), "bearer-secret")
 	})
 
@@ -285,7 +285,7 @@ func TestIdentityAuditSuccessAndFailureKeepFullProvenanceAndNoSecrets(t *testing
 			t.Fatalf("revoke: %v", err)
 		}
 		event := audit.events[0]
-		assertAuditProvenance(t, event, domainaudit.StatusSuccess, "external_identity", "identity-1", "http", "actor-user", "subject-user", domainidentity.ProviderHermes)
+		assertAuditProvenance(t, event, auditProvenanceWant{status: domainaudit.StatusSuccess, resource: "external_identity", resourceID: "identity-1", source: "http", actorUserID: "actor-user", subjectUserID: "subject-user", provider: domainidentity.ProviderHermes})
 		assertNoSecrets(t, event, rawCode, hex.EncodeToString(hash[:]), "bearer-secret")
 	})
 
@@ -297,7 +297,7 @@ func TestIdentityAuditSuccessAndFailureKeepFullProvenanceAndNoSecrets(t *testing
 			t.Fatal("expected revoke failure")
 		}
 		event := audit.events[0]
-		assertAuditProvenance(t, event, domainaudit.StatusFailed, "external_identity", "", "http", "actor-user", "subject-user", domainidentity.ProviderHermes)
+		assertAuditProvenance(t, event, auditProvenanceWant{status: domainaudit.StatusFailed, resource: "external_identity", resourceID: "", source: "http", actorUserID: "actor-user", subjectUserID: "subject-user", provider: domainidentity.ProviderHermes})
 		assertNoSecrets(t, event, rawCode, hex.EncodeToString(hash[:]), "bearer-secret")
 	})
 }
@@ -326,8 +326,13 @@ func auditContextWithMetadata(source string, metadata map[string]any) context.Co
 	})
 }
 
-func assertAuditProvenance(t *testing.T, event domainaudit.AuditEvent, status, resource, resourceID, source, actorUserID, subjectUserID, provider string) {
+type auditProvenanceWant struct {
+	status, resource, resourceID, source, actorUserID, subjectUserID, provider string
+}
+
+func assertAuditProvenance(t *testing.T, event domainaudit.AuditEvent, want auditProvenanceWant) {
 	t.Helper()
+	status, resource, resourceID, source, actorUserID, subjectUserID, provider := want.status, want.resource, want.resourceID, want.source, want.actorUserID, want.subjectUserID, want.provider
 	if event.Status != status || event.Resource != resource || event.ResourceID != resourceID || event.ActorUserID != actorUserID || event.Source != source || event.RequestID != "request-1" || event.IPAddress != "192.0.2.1" || event.UserAgent != "identity-agent" {
 		t.Fatalf("unexpected audit provenance: %#v", event)
 	}

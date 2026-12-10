@@ -108,7 +108,7 @@ func (s *service) AddMemberByPhone(ctx context.Context, actorUserID string, inpu
 	}}
 	confirm := strings.TrimSpace(input.ConfirmName)
 	if confirm == "" {
-		s.writeMemberAudit(ctx, memberPreviewAction, "", spaceID, actor.ID, actorUserID, roleName, target.ID, "Previewed member by phone")
+		s.writeMemberAudit(ctx, memberAuditParams{action: memberPreviewAction, resourceID: "", spaceID: spaceID, memberID: actor.ID, actorUserID: actorUserID, roleName: roleName, targetUserID: target.ID, message: "Previewed member by phone"})
 		return result, nil
 	}
 	if result.Preview.DisplayName == "" || !strings.EqualFold(confirm, result.Preview.DisplayName) {
@@ -122,12 +122,17 @@ func (s *service) AddMemberByPhone(ctx context.Context, actorUserID string, inpu
 	if err != nil {
 		return fail(actor.ID, target.ID, err)
 	}
-	s.writeMemberAudit(ctx, domainaudit.ActionCreate, member.ID, spaceID, actor.ID, actorUserID, roleName, target.ID, "Added space member by phone")
+	s.writeMemberAudit(ctx, memberAuditParams{action: domainaudit.ActionCreate, resourceID: member.ID, spaceID: spaceID, memberID: actor.ID, actorUserID: actorUserID, roleName: roleName, targetUserID: target.ID, message: "Added space member by phone"})
 	result.Added, result.Member = true, member
 	return result, nil
 }
 
-func (s *service) writeMemberAudit(ctx context.Context, action, resourceID, spaceID, memberID, actorUserID, roleName, targetUserID, message string) {
+type memberAuditParams struct {
+	action, resourceID, spaceID, memberID, actorUserID, roleName, targetUserID, message string
+}
+
+func (s *service) writeMemberAudit(ctx context.Context, p memberAuditParams) {
+	action, resourceID, spaceID, memberID, actorUserID, roleName, targetUserID, message := p.action, p.resourceID, p.spaceID, p.memberID, p.actorUserID, p.roleName, p.targetUserID, p.message
 	event := s.newAuditEvent(ctx, auditEventInput{
 		action:     action,
 		resource:   memberAuditResource,

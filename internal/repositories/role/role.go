@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const whereRoleID = "role_id = ?"
+
 type repo struct {
 	*repositorygeneric.GenericRepository[domainrole.Role]
 }
@@ -45,7 +47,7 @@ func (r *repo) AssignPermissions(ctx context.Context, roleId string, permissionI
 		}
 	}()
 
-	if err := tx.Where("role_id = ?", roleId).Delete(&domainrole.RolePermission{}).Error; err != nil {
+	if err := tx.Where(whereRoleID, roleId).Delete(&domainrole.RolePermission{}).Error; err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -71,7 +73,7 @@ func (r *repo) RemovePermissions(ctx context.Context, roleId string, permissionI
 
 func (r *repo) GetRolePermissions(ctx context.Context, roleId string) ([]string, error) {
 	var rolePermissions []domainrole.RolePermission
-	if err := r.DB.WithContext(ctx).Where("role_id = ?", roleId).Find(&rolePermissions).Error; err != nil {
+	if err := r.DB.WithContext(ctx).Where(whereRoleID, roleId).Find(&rolePermissions).Error; err != nil {
 		return nil, err
 	}
 
@@ -91,7 +93,7 @@ func (r *repo) AssignMenus(ctx context.Context, roleId string, menuIds []string)
 		}
 	}()
 
-	if err := tx.Where("role_id = ?", roleId).Delete(&domainrole.RoleMenu{}).Error; err != nil {
+	if err := tx.Where(whereRoleID, roleId).Delete(&domainrole.RoleMenu{}).Error; err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -117,7 +119,7 @@ func (r *repo) RemoveMenus(ctx context.Context, roleId string, menuIds []string)
 
 func (r *repo) GetRoleMenus(ctx context.Context, roleId string) ([]string, error) {
 	var roleMenus []domainrole.RoleMenu
-	if err := r.DB.WithContext(ctx).Where("role_id = ?", roleId).Find(&roleMenus).Error; err != nil {
+	if err := r.DB.WithContext(ctx).Where(whereRoleID, roleId).Find(&roleMenus).Error; err != nil {
 		return nil, err
 	}
 

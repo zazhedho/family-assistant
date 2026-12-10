@@ -18,6 +18,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const whereIDAndSpace = "id = ? AND space_id = ?"
+
 type Repository struct {
 	DB *gorm.DB
 }
@@ -144,7 +146,7 @@ func (r *Repository) UpdateLocked(ctx context.Context, spaceID, activityID strin
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current domainactivity.Activity
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND space_id = ?", activityID, spaceID).First(&current).Error; err != nil {
+			Where(whereIDAndSpace, activityID, spaceID).First(&current).Error; err != nil {
 			return err
 		}
 		fields, err := prepare(&current)
@@ -154,7 +156,7 @@ func (r *Repository) UpdateLocked(ctx context.Context, spaceID, activityID strin
 		if err := applyUpdate(tx, spaceID, activityID, fields, updatedAt); err != nil {
 			return err
 		}
-		return tx.Where("id = ? AND space_id = ?", activityID, spaceID).First(&updated).Error
+		return tx.Where(whereIDAndSpace, activityID, spaceID).First(&updated).Error
 	})
 	if err != nil {
 		return nil, err
@@ -191,7 +193,7 @@ func applyUpdate(db *gorm.DB, spaceID, activityID string, fields domainactivity.
 		return domainactivity.ErrActivityUpdateRequired
 	}
 	result := db.Model(&domainactivity.Activity{}).
-		Where("id = ? AND space_id = ?", activityID, spaceID).Updates(updates)
+		Where(whereIDAndSpace, activityID, spaceID).Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -209,7 +211,7 @@ func (r *Repository) SoftDelete(ctx context.Context, spaceID, activityID string,
 		return domainactivity.ErrActivityIDRequired
 	}
 	result := r.DB.WithContext(ctx).Model(&domainactivity.Activity{}).
-		Where("id = ? AND space_id = ?", activityID, spaceID).
+		Where(whereIDAndSpace, activityID, spaceID).
 		Updates(map[string]any{"deleted_at": deletedAt, "updated_at": deletedAt})
 	if result.Error != nil {
 		return result.Error
@@ -295,7 +297,7 @@ func (r *Repository) ReportFeeding(ctx context.Context, req domainactivity.Feedi
 			note = domainactivity.FeedingNote(target.Subject, next)
 		}
 		update := tx.Model(&domainactivity.Activity{}).
-			Where("id = ? AND space_id = ?", target.ID, spaceID).
+			Where(whereIDAndSpace, target.ID, spaceID).
 			Updates(map[string]any{"details": next, "note": note, "updated_at": req.Now})
 		if update.Error != nil {
 			return update.Error

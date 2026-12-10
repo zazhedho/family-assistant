@@ -95,8 +95,11 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		return errors.New("finance recurring scheduler is not configured")
 	}
 	now := s.now().UTC()
-	b := &templateBuilder{ctx: ctx, members: s.members, now: now, cache: map[string][]domainspace.ResolvedMembership{}}
-	result, err := s.repo.PostDueRecurring(ctx, now, schedulerBatch, MaxCatchUp, b.build)
+	b := &templateBuilder{members: s.members, now: now, cache: map[string][]domainspace.ResolvedMembership{}}
+	result, err := s.repo.PostDueRecurring(ctx, now, schedulerBatch, MaxCatchUp,
+		func(r domainfinance.Recurring, occurrence time.Time) (domainfinance.Transaction, error) {
+			return b.build(ctx, r, occurrence)
+		})
 	if err != nil {
 		return fmt.Errorf("post due recurring: %w", err)
 	}
@@ -115,14 +118,13 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 // returned as is, so the template is retried next tick, not paused. Members
 // are read once per Space per tick.
 type templateBuilder struct {
-	ctx     context.Context
 	members schedulerMembers
 	now     time.Time
 	cache   map[string][]domainspace.ResolvedMembership
 }
 
-func (b *templateBuilder) build(r domainfinance.Recurring, occurrence time.Time) (domainfinance.Transaction, error) {
-	members, err := b.spaceMembers(r.SpaceID)
+func (b *templateBuilder) build(ctx context.Context, r domainfinance.Recurring, occurrence time.Time) (domainfinance.Transaction, error) {
+	members, err := b.spaceMembers(ctx, r.SpaceID)
 	if err != nil {
 		return domainfinance.Transaction{}, err
 	}
@@ -140,11 +142,11 @@ func (b *templateBuilder) build(r domainfinance.Recurring, occurrence time.Time)
 	return r.TransactionAt(occurrence, utils.CreateUUID(), b.now), nil
 }
 
-func (b *templateBuilder) spaceMembers(spaceID string) ([]domainspace.ResolvedMembership, error) {
+func (b *templateBuilder) spaceMembers(ctx context.Context, spaceID string) ([]domainspace.ResolvedMembership, error) {
 	if members, ok := b.cache[spaceID]; ok {
 		return members, nil
 	}
-	members, err := b.members.ListActiveMembers(b.ctx, spaceID)
+	members, err := b.members.ListActiveMembers(ctx, spaceID)
 	if err != nil {
 		return nil, err
 	}

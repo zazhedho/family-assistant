@@ -89,7 +89,7 @@ func (s *service) AccountUpdate(ctx context.Context, actor domainidentity.ActorC
 	spaceID := resolveSpace(actor, input.Space)
 	var account *domainfinance.Account
 	load := func(id string) (err error) { account, err = s.repo.FindAccount(ctx, spaceID, id); return err }
-	err := s.updateRow(ctx, actor, spaceID, resourceAccount, input.ID, input.Name, input.Archived, rowOps{
+	err := s.updateRow(ctx, updateRowParams{actor: actor, spaceID: spaceID, resource: resourceAccount, rawID: input.ID, name: input.Name, archived: input.Archived, ops: rowOps{
 		resolve: func(ref string) (string, error) {
 			return s.resolveAccount(ctx, spaceID, ref, fieldAccount, true, "")
 		},
@@ -101,7 +101,7 @@ func (s *service) AccountUpdate(ctx context.Context, actor domainidentity.ActorC
 		},
 		archive:   func(id string, at time.Time) error { return s.repo.ArchiveAccount(ctx, spaceID, id, at) },
 		unarchive: func(id string) error { return s.repo.UnarchiveAccount(ctx, spaceID, id) },
-	})
+	}})
 	if err != nil {
 		return nil, err
 	}

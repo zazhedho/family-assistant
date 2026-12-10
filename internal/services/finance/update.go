@@ -26,7 +26,16 @@ type rowOps struct {
 // authorize, load, rename and/or archive, reload, audit. The reference is a UUID or an exact
 // case-insensitive name; an unknown one is a field error, a row that vanishes
 // afterwards maps to ErrNotFound. Archiving is idempotent and never restamps archived_at.
-func (s *service) updateRow(ctx context.Context, actor domainidentity.ActorContext, spaceID, resource, rawID string, name *string, archived *bool, ops rowOps) (err error) {
+type updateRowParams struct {
+	actor                    domainidentity.ActorContext
+	spaceID, resource, rawID string
+	name                     *string
+	archived                 *bool
+	ops                      rowOps
+}
+
+func (s *service) updateRow(ctx context.Context, p updateRowParams) (err error) {
+	actor, spaceID, resource, rawID, name, archived, ops := p.actor, p.spaceID, p.resource, p.rawID, p.name, p.archived, p.ops
 	resourceID := strings.TrimSpace(rawID)
 	defer func() { s.auditResult(ctx, actor, domainaudit.ActionUpdate, resource, spaceID, resourceID, err) }()
 

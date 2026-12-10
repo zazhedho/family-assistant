@@ -15,43 +15,50 @@ type repo struct {
 	DB *gorm.DB
 }
 
+const (
+	orderByName         = "name ASC"
+	whereCodeNotDeleted = "code = ? AND deleted_at IS NULL"
+)
+
+func firstByCode[T any](ctx context.Context, db *gorm.DB, code string) (ret T, err error) {
+	err = db.WithContext(ctx).Where(whereCodeNotDeleted, code).First(&ret).Error
+	return
+}
+
 func NewLocationRepo(db *gorm.DB) interfacelocation.RepoLocationInterface {
 	return &repo{DB: db}
 }
 
 func (r *repo) ListProvinces(ctx context.Context) (ret []domainlocation.Province, err error) {
-	err = r.DB.WithContext(ctx).Where("deleted_at IS NULL").Order("name ASC").Find(&ret).Error
+	err = r.DB.WithContext(ctx).Where("deleted_at IS NULL").Order(orderByName).Find(&ret).Error
 	return
 }
 
 func (r *repo) ListCitiesByProvince(ctx context.Context, provinceCode string) (ret []domainlocation.City, err error) {
-	err = r.DB.WithContext(ctx).Where("province_code = ? AND deleted_at IS NULL", provinceCode).Order("name ASC").Find(&ret).Error
+	err = r.DB.WithContext(ctx).Where("province_code = ? AND deleted_at IS NULL", provinceCode).Order(orderByName).Find(&ret).Error
 	return
 }
 
 func (r *repo) ListDistrictsByCity(ctx context.Context, cityCode string) (ret []domainlocation.District, err error) {
-	err = r.DB.WithContext(ctx).Where("city_code = ? AND deleted_at IS NULL", cityCode).Order("name ASC").Find(&ret).Error
+	err = r.DB.WithContext(ctx).Where("city_code = ? AND deleted_at IS NULL", cityCode).Order(orderByName).Find(&ret).Error
 	return
 }
 
 func (r *repo) ListVillagesByDistrict(ctx context.Context, districtCode string) (ret []domainlocation.Village, err error) {
-	err = r.DB.WithContext(ctx).Where("district_code = ? AND deleted_at IS NULL", districtCode).Order("name ASC").Find(&ret).Error
+	err = r.DB.WithContext(ctx).Where("district_code = ? AND deleted_at IS NULL", districtCode).Order(orderByName).Find(&ret).Error
 	return
 }
 
-func (r *repo) GetProvinceByCode(ctx context.Context, code string) (ret domainlocation.Province, err error) {
-	err = r.DB.WithContext(ctx).Where("code = ? AND deleted_at IS NULL", code).First(&ret).Error
-	return
+func (r *repo) GetProvinceByCode(ctx context.Context, code string) (domainlocation.Province, error) {
+	return firstByCode[domainlocation.Province](ctx, r.DB, code)
 }
 
-func (r *repo) GetCityByCode(ctx context.Context, code string) (ret domainlocation.City, err error) {
-	err = r.DB.WithContext(ctx).Where("code = ? AND deleted_at IS NULL", code).First(&ret).Error
-	return
+func (r *repo) GetCityByCode(ctx context.Context, code string) (domainlocation.City, error) {
+	return firstByCode[domainlocation.City](ctx, r.DB, code)
 }
 
-func (r *repo) GetDistrictByCode(ctx context.Context, code string) (ret domainlocation.District, err error) {
-	err = r.DB.WithContext(ctx).Where("code = ? AND deleted_at IS NULL", code).First(&ret).Error
-	return
+func (r *repo) GetDistrictByCode(ctx context.Context, code string) (domainlocation.District, error) {
+	return firstByCode[domainlocation.District](ctx, r.DB, code)
 }
 
 func (r *repo) UpsertProvinces(ctx context.Context, items []domainlocation.Province) error {

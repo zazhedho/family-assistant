@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const detailsFieldPrefix = "details."
+
 // MaxDetailsJSONBytes is the Go-side cap on compact JSON size. The database
 // allows 4096 chars of jsonb text, which renders larger than compact JSON.
 const MaxDetailsJSONBytes = 2700
@@ -149,7 +151,7 @@ func registerKind(kind string, v KindValidator) {
 func requireString(details Details, key string) error {
 	s, ok := details[key].(string)
 	if !ok || strings.TrimSpace(s) == "" {
-		return detailsErr("details."+key, "is required")
+		return detailsErr(detailsFieldPrefix+key, "is required")
 	}
 	return nil
 }
@@ -163,13 +165,13 @@ func optInt(d Details, key string, minValue int) (val int, present bool, err err
 	}
 	n, ok := toInt(v)
 	if ok && n > MaxFeedingML {
-		return 0, true, detailsErr("details."+key, fmt.Sprintf("must be at most %d", MaxFeedingML))
+		return 0, true, detailsErr(detailsFieldPrefix+key, fmt.Sprintf("must be at most %d", MaxFeedingML))
 	}
 	if !ok || n < minValue {
 		if minValue > 0 {
-			return 0, true, detailsErr("details."+key, "must be a positive integer")
+			return 0, true, detailsErr(detailsFieldPrefix+key, "must be a positive integer")
 		}
-		return 0, true, detailsErr("details."+key, "must be an integer >= 0")
+		return 0, true, detailsErr(detailsFieldPrefix+key, "must be an integer >= 0")
 	}
 	return n, true, nil
 }

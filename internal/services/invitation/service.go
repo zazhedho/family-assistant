@@ -26,6 +26,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const reasonRequired = "is required"
+
 const (
 	createPermission        = "invitations:create"
 	listPermission          = "invitations:list"
@@ -113,12 +115,12 @@ func (s *service) Create(ctx context.Context, userID string, input dto.Invitatio
 	spaceID := strings.TrimSpace(input.SpaceID)
 	roleName := utils.NormalizeKey(input.RoleName)
 	if userID == "" {
-		err = &serviceauthorization.ValidationError{Field: "user_id", Reason: "is required"}
+		err = &serviceauthorization.ValidationError{Field: "user_id", Reason: reasonRequired}
 		s.writeFailure(ctx, "", "", userID, err)
 		return nil, "", err
 	}
 	if spaceID == "" {
-		err = &serviceauthorization.ValidationError{Field: "space_id", Reason: "is required"}
+		err = &serviceauthorization.ValidationError{Field: "space_id", Reason: reasonRequired}
 		s.writeFailure(ctx, spaceID, "", userID, err)
 		return nil, "", err
 	}
@@ -308,7 +310,7 @@ func (s *service) Revoke(ctx context.Context, userID, spaceID, invitationID stri
 	}
 	invitationID = strings.TrimSpace(invitationID)
 	if invitationID == "" {
-		err = &serviceauthorization.ValidationError{Field: "invitation_id", Reason: "is required"}
+		err = &serviceauthorization.ValidationError{Field: "invitation_id", Reason: reasonRequired}
 		s.writeFailureAction(ctx, domainaudit.ActionDelete, spaceID, actor.ID, userID, err)
 		return nil, err
 	}
@@ -361,10 +363,10 @@ func (s *service) invitationActorWith(ctx context.Context, userID, spaceID, perm
 	userID = strings.TrimSpace(userID)
 	spaceID = strings.TrimSpace(spaceID)
 	if userID == "" {
-		return nil, &serviceauthorization.ValidationError{Field: "user_id", Reason: "is required"}
+		return nil, &serviceauthorization.ValidationError{Field: "user_id", Reason: reasonRequired}
 	}
 	if spaceID == "" {
-		return nil, &serviceauthorization.ValidationError{Field: "space_id", Reason: "is required"}
+		return nil, &serviceauthorization.ValidationError{Field: "space_id", Reason: reasonRequired}
 	}
 	if s.spaces == nil {
 		return nil, errors.New("space repository is not configured")
