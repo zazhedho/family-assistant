@@ -287,7 +287,7 @@ func (s *ServiceUser) LogoutUser(ctx context.Context, token string) error {
 	return nil
 }
 
-func (s *ServiceUser) ImpersonateUser(ctx context.Context, targetUserId string, logId string) (string, error) {
+func (s *ServiceUser) ImpersonateUser(ctx context.Context, targetUserId, logId string) (string, error) {
 	scope := authscope.FromContext(ctx)
 	if scope.IsImpersonated {
 		return "", errors.New("cannot start nested impersonation")

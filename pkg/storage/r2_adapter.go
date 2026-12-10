@@ -71,7 +71,7 @@ func (r *R2Adapter) UploadFile(ctx context.Context, file multipart.File, fileHea
 	return FileInfo{ObjectName: objectName, URL: r.GetFileURL(objectName)}, nil
 }
 
-func (r *R2Adapter) UploadFileFromBytes(ctx context.Context, data []byte, filename string, folder string, contentType string) (FileInfo, error) {
+func (r *R2Adapter) UploadFileFromBytes(ctx context.Context, data []byte, filename, folder, contentType string) (FileInfo, error) {
 	objectName := buildObjectName(filename, folder)
 
 	if contentType == "" {

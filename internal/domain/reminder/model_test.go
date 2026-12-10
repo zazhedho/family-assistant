@@ -31,8 +31,8 @@ func TestNormalizeReplaceKey(t *testing.T) {
 			t.Fatalf("NormalizeReplaceKey(%q) = %v, %v; want nil, nil", blank, got, err)
 		}
 	}
-	max := strings.Repeat("é", MaxReplaceKeyLength)
-	if got, err := NormalizeReplaceKey(max); err != nil || got == nil || *got != max {
+	maxKey := strings.Repeat("é", MaxReplaceKeyLength)
+	if got, err := NormalizeReplaceKey(maxKey); err != nil || got == nil || *got != maxKey {
 		t.Fatalf("128-rune key = %v, %v", got, err)
 	}
 	if got, err := NormalizeReplaceKey(strings.Repeat("é", MaxReplaceKeyLength+1)); got != nil || !errors.Is(err, ErrInvalidReplaceKey) {

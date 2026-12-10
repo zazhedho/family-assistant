@@ -115,10 +115,10 @@ func TestLoggerPublicWritePaths(t *testing.T) {
 	if attrs := callerAttrs(0); len(attrs) == 0 {
 		t.Fatal("expected caller attrs")
 	}
-	if got := normalizeSourceFile("pkg/logger/logger.go"); got == "" {
+	if normalizeSourceFile("pkg/logger/logger.go") == "" {
 		t.Fatal("expected normalized source file")
 	}
-	if logger := getLogger(); logger == nil {
+	if getLogger() == nil {
 		t.Fatal("expected logger singleton")
 	}
 }

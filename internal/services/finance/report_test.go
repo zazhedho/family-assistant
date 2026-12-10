@@ -13,8 +13,8 @@ import (
 	"family-assistant/internal/services/authorization"
 )
 
-func utc(y int, m time.Month, d, h, min int) time.Time {
-	return time.Date(y, m, d, h, min, 0, 0, time.UTC)
+func utc(y int, m time.Month, d, h, minute int) time.Time {
+	return time.Date(y, m, d, h, minute, 0, 0, time.UTC)
 }
 
 func TestSummaryPeriodsResolveInWIB(t *testing.T) {

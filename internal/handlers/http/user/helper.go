@@ -64,7 +64,7 @@ func (h *HandlerUser) isRuntimeConfigEnabled(ctx context.Context, configKey stri
 	return h.AppConfigService.IsEnabled(ctx, configKey, fallback)
 }
 
-func buildAuthTokenResponse(accessToken string, refreshToken string) map[string]any {
+func buildAuthTokenResponse(accessToken, refreshToken string) map[string]any {
 	data := map[string]any{
 		"access_token":     accessToken,
 		"token_type":       "Bearer",

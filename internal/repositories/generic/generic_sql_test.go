@@ -209,7 +209,7 @@ func TestBuildSearchFuncAndFilteringBranches(t *testing.T) {
 		t.Fatalf("expected invalid default order error, got %v", err)
 	}
 
-	if got := BuildSearchFunc()(db, "Jane"); got != db {
+	if BuildSearchFunc()(db, "Jane") != db {
 		t.Fatal("expected empty search columns to return original query")
 	}
 }

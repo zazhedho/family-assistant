@@ -71,7 +71,7 @@ func WriteLogWithAttrs(ctx context.Context, level int, msg string, attrs ...slog
 	writeLog(ctx, level, 6, msg, attrs...)
 }
 
-func writeLog(ctx context.Context, level int, defaultLogLevel int, msg string, extraAttrs ...slog.Attr) {
+func writeLog(ctx context.Context, level, defaultLogLevel int, msg string, extraAttrs ...slog.Attr) {
 	if _, ok := logLevelMap[level]; !ok {
 		return
 	}

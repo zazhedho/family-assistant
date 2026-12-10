@@ -156,7 +156,7 @@ func requireString(details Details, key string) error {
 
 // optInt reads an optional feeding ml key with a minimum value and the
 // MaxFeedingML cap (native Go ints included).
-func optInt(d Details, key string, min int) (val int, present bool, err error) {
+func optInt(d Details, key string, minValue int) (val int, present bool, err error) {
 	v, ok := d[key]
 	if !ok {
 		return 0, false, nil
@@ -165,8 +165,8 @@ func optInt(d Details, key string, min int) (val int, present bool, err error) {
 	if ok && n > MaxFeedingML {
 		return 0, true, detailsErr("details."+key, fmt.Sprintf("must be at most %d", MaxFeedingML))
 	}
-	if !ok || n < min {
-		if min > 0 {
+	if !ok || n < minValue {
+		if minValue > 0 {
 			return 0, true, detailsErr("details."+key, "must be a positive integer")
 		}
 		return 0, true, detailsErr("details."+key, "must be an integer >= 0")

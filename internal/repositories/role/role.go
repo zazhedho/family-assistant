@@ -40,7 +40,7 @@ func (r *repo) GetAll(ctx context.Context, params filter.BaseParams) (ret []doma
 func (r *repo) AssignPermissions(ctx context.Context, roleId string, permissionIds []string) error {
 	tx := r.DB.WithContext(ctx).Begin()
 	defer func() {
-		if r := recover(); r != nil {
+		if recover() != nil {
 			tx.Rollback()
 		}
 	}()
@@ -86,7 +86,7 @@ func (r *repo) GetRolePermissions(ctx context.Context, roleId string) ([]string,
 func (r *repo) AssignMenus(ctx context.Context, roleId string, menuIds []string) error {
 	tx := r.DB.WithContext(ctx).Begin()
 	defer func() {
-		if r := recover(); r != nil {
+		if recover() != nil {
 			tx.Rollback()
 		}
 	}()

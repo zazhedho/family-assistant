@@ -53,7 +53,7 @@ func (s *AppConfigService) Update(ctx context.Context, id string, req dto.Update
 	return config, nil
 }
 
-func (s *AppConfigService) GetString(ctx context.Context, configKey string, fallback string) (string, error) {
+func (s *AppConfigService) GetString(ctx context.Context, configKey, fallback string) (string, error) {
 	config, found, err := s.getActiveConfigByKey(ctx, configKey)
 	if err != nil {
 		return fallback, err

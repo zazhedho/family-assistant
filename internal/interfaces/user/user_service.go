@@ -13,7 +13,7 @@ type ServiceUserInterface interface {
 	LoginUser(ctx context.Context, req dto.Login, logId string, metadata dto.LoginMetadata) (string, error)
 	LoginWithGoogle(ctx context.Context, req dto.GoogleLogin, metadata dto.LoginMetadata, allowRegistration bool) (domainuser.Users, bool, error)
 	LogoutUser(ctx context.Context, token string) error
-	ImpersonateUser(ctx context.Context, targetUserId string, logId string) (string, error)
+	ImpersonateUser(ctx context.Context, targetUserId, logId string) (string, error)
 	StopImpersonation(ctx context.Context, logId string) (string, error)
 	GetUserById(ctx context.Context, id string) (domainuser.Users, error)
 	GetUserByEmail(ctx context.Context, email string) (domainuser.Users, error)

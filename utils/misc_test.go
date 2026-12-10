@@ -20,22 +20,22 @@ func TestJSONAndStringHelpers(t *testing.T) {
 	if got := JsonEncode(map[string]string{"name": "Jane"}); !strings.Contains(got, "Jane") {
 		t.Fatalf("unexpected JSON encoding: %q", got)
 	}
-	if got := NormalizePayload(struct {
+	if NormalizePayload(struct {
 		Name string `json:"name"`
-	}{Name: "Jane"}); got == nil {
+	}{Name: "Jane"}) == nil {
 		t.Fatal("expected normalized payload")
 	}
 	if got := TitleCase("jane doe"); got != "Jane Doe" {
 		t.Fatalf("unexpected title case: %q", got)
 	}
-	if got := CreateUUID(); got == "" {
+	if CreateUUID() == "" {
 		t.Fatal("expected uuid")
 	}
 	if got := JsonEncode(make(chan int)); got != "" {
 		t.Fatalf("expected empty string for unsupported JSON value, got %q", got)
 	}
 	ch := make(chan int)
-	if got := NormalizePayload(ch); got != ch {
+	if NormalizePayload(ch) != ch {
 		t.Fatal("expected unsupported payload to be returned unchanged")
 	}
 }
@@ -54,7 +54,7 @@ func TestGenerateLogIdAndRequestID(t *testing.T) {
 	}
 
 	ctx.Set(CtxKeyId, "not-a-uuid")
-	if got := GenerateLogId(ctx); got == uuid.Nil {
+	if GenerateLogId(ctx) == uuid.Nil {
 		t.Fatal("expected generated uuid for invalid string")
 	}
 

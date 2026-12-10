@@ -83,7 +83,7 @@ func (m *MinIOAdapter) UploadFile(ctx context.Context, file multipart.File, file
 	return FileInfo{ObjectName: objectName, URL: m.GetFileURL(objectName)}, nil
 }
 
-func (m *MinIOAdapter) UploadFileFromBytes(ctx context.Context, data []byte, filename string, folder string, contentType string) (FileInfo, error) {
+func (m *MinIOAdapter) UploadFileFromBytes(ctx context.Context, data []byte, filename, folder, contentType string) (FileInfo, error) {
 	objectName := buildObjectName(filename, folder)
 
 	if contentType == "" {

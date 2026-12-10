@@ -17,7 +17,7 @@ def make_server(host, port, secret, token_path, bridge_port):
             self.connection.settimeout(5)
 
         def log_message(self, *_args):
-            pass
+            pass  # silence per-request access logging
 
         def reject(self, status):
             self.send_response(status)
@@ -57,7 +57,7 @@ def make_server(host, port, secret, token_path, bridge_port):
                     self.reject(204 if 200 <= response.status < 300 else 502)
                 finally:
                     conn.close()
-            except (OSError, ValueError, TypeError, json.JSONDecodeError, http.client.HTTPException):
+            except (OSError, ValueError, TypeError, http.client.HTTPException):
                 self.reject(502)
 
     return ThreadingHTTPServer((host, port), Handler)

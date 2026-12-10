@@ -42,7 +42,7 @@ func TestStartScheduledMessageLaneSkipsDisabledConfig(t *testing.T) {
 }
 
 func TestNewGroupBinderNeedsNoScheduledMessageLane(t *testing.T) {
-	if binder := newGroupBinder(scheduledMessageLaneDependencies{}); binder == nil {
+	if newGroupBinder(scheduledMessageLaneDependencies{}) == nil {
 		t.Fatal("newGroupBinder() = nil, want a binder available while the scheduled message lane is disabled")
 	}
 }
