@@ -124,28 +124,7 @@ func (s *service) resolveCategory(ctx context.Context, spaceID, ref, kind string
 			}
 			return refRow{id: c.ID, archived: c.ArchivedAt != nil, value: c}, nil
 		},
-		byName: func(name string) ([]refRow, error) {
-			categories, err := s.repo.ListCategories(ctx, spaceID, true)
-			if err != nil {
-				return nil, err
-			}
-			var rows []refRow
-			otherKind := false
-			for i := range categories {
-				if !strings.EqualFold(strings.TrimSpace(categories[i].Name), name) {
-					continue
-				}
-				if kind != "" && categories[i].Kind != kind {
-					otherKind = true
-					continue
-				}
-				rows = append(rows, refRow{id: categories[i].ID, archived: categories[i].ArchivedAt != nil, value: &categories[i]})
-			}
-			if len(rows) == 0 && otherKind {
-				return nil, errKindMismatch
-			}
-			return rows, nil
-		},
+		byName: func(name string) ([]refRow, error) { return s.categoryRowsByName(ctx, spaceID, kind, name) },
 	})
 	if errors.Is(err, errKindMismatch) {
 		return nil, validationError(fieldCategory, "kind does not match type")
@@ -155,4 +134,29 @@ func (s *service) resolveCategory(ctx context.Context, spaceID, ref, kind string
 	}
 	category, _ := row.value.(*domainfinance.Category)
 	return category, nil
+}
+
+// categoryRowsByName lists categories matching name; kind narrows the match
+// and a match only on another kind is reported as errKindMismatch.
+func (s *service) categoryRowsByName(ctx context.Context, spaceID, kind, name string) ([]refRow, error) {
+	categories, err := s.repo.ListCategories(ctx, spaceID, true)
+	if err != nil {
+		return nil, err
+	}
+	var rows []refRow
+	otherKind := false
+	for i := range categories {
+		if !strings.EqualFold(strings.TrimSpace(categories[i].Name), name) {
+			continue
+		}
+		if kind != "" && categories[i].Kind != kind {
+			otherKind = true
+			continue
+		}
+		rows = append(rows, refRow{id: categories[i].ID, archived: categories[i].ArchivedAt != nil, value: &categories[i]})
+	}
+	if len(rows) == 0 && otherKind {
+		return nil, errKindMismatch
+	}
+	return rows, nil
 }

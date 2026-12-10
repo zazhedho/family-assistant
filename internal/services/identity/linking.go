@@ -256,24 +256,9 @@ func sanitizeAuditMetadata(metadata map[string]any, secrets ...string) map[strin
 func sanitizeAuditValue(value any, secrets []string) (any, bool) {
 	switch current := value.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(current))
-		for key, nested := range current {
-			if sensitiveAuditKey(key) {
-				continue
-			}
-			if clean, ok := sanitizeAuditValue(nested, secrets); ok {
-				out[key] = clean
-			}
-		}
-		return out, true
+		return sanitizeAuditMap(current, secrets), true
 	case []any:
-		out := make([]any, 0, len(current))
-		for _, nested := range current {
-			if clean, ok := sanitizeAuditValue(nested, secrets); ok {
-				out = append(out, clean)
-			}
-		}
-		return out, true
+		return sanitizeAuditSlice(current, secrets), true
 	case string:
 		clean := current
 		for _, secret := range secrets {
@@ -283,6 +268,29 @@ func sanitizeAuditValue(value any, secrets []string) (any, bool) {
 	default:
 		return value, true
 	}
+}
+
+func sanitizeAuditMap(current map[string]any, secrets []string) map[string]any {
+	out := make(map[string]any, len(current))
+	for key, nested := range current {
+		if sensitiveAuditKey(key) {
+			continue
+		}
+		if clean, ok := sanitizeAuditValue(nested, secrets); ok {
+			out[key] = clean
+		}
+	}
+	return out
+}
+
+func sanitizeAuditSlice(current []any, secrets []string) []any {
+	out := make([]any, 0, len(current))
+	for _, nested := range current {
+		if clean, ok := sanitizeAuditValue(nested, secrets); ok {
+			out = append(out, clean)
+		}
+	}
+	return out
 }
 
 func sensitiveAuditKey(key string) bool {

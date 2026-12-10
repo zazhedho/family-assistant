@@ -236,39 +236,30 @@ func (h *stringHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return level >= h.level.Level()
 }
 
-func (h *stringHandler) Handle(_ context.Context, record slog.Record) error {
-	fields := map[string]string{}
-	addAttr := func(attr slog.Attr) {
-		if attr.Key == "" {
-			return
-		}
-		key := attr.Key
-		val := attr.Value
-		if val.Kind() == slog.KindAny {
-			if lv, ok := val.Any().(slog.LogValuer); ok {
-				val = lv.LogValue()
-			}
-		}
-		if len(h.groups) > 0 {
-			key = strings.Join(h.groups, ".") + "." + key
-		}
-		switch val.Kind() {
-		case slog.KindString:
-			fields[key] = val.String()
-		default:
-			fields[key] = fmt.Sprint(val.Any())
+func (h *stringHandler) addField(fields map[string]string, attr slog.Attr) {
+	if attr.Key == "" {
+		return
+	}
+	key := attr.Key
+	val := attr.Value
+	if val.Kind() == slog.KindAny {
+		if lv, ok := val.Any().(slog.LogValuer); ok {
+			val = lv.LogValue()
 		}
 	}
-
-	for _, attr := range h.attrs {
-		addAttr(attr)
+	if len(h.groups) > 0 {
+		key = strings.Join(h.groups, ".") + "." + key
 	}
-	record.Attrs(func(attr slog.Attr) bool {
-		addAttr(attr)
-		return true
-	})
+	switch val.Kind() {
+	case slog.KindString:
+		fields[key] = val.String()
+	default:
+		fields[key] = fmt.Sprint(val.Any())
+	}
+}
 
-	level := strings.ToUpper(record.Level.String())
+// fieldsPrefix renders the bracketed log prefix: known ids first, then sorted extras.
+func fieldsPrefix(fields map[string]string, level string) []byte {
 	prefix := fmt.Appendf(nil, "[%s][%s][%s]", fields["server_ip"], fields["node"], level)
 	if logID := fields["log_id"]; logID != "" {
 		prefix = fmt.Appendf(prefix, "[%s]", logID)
@@ -291,6 +282,23 @@ func (h *stringHandler) Handle(_ context.Context, record slog.Record) error {
 	for _, key := range fieldKeys {
 		prefix = fmt.Appendf(prefix, "[%s=%s]", key, fields[key])
 	}
+	return prefix
+}
+
+func (h *stringHandler) Handle(_ context.Context, record slog.Record) error {
+	fields := map[string]string{}
+	addAttr := func(attr slog.Attr) { h.addField(fields, attr) }
+
+	for _, attr := range h.attrs {
+		addAttr(attr)
+	}
+	record.Attrs(func(attr slog.Attr) bool {
+		addAttr(attr)
+		return true
+	})
+
+	level := strings.ToUpper(record.Level.String())
+	prefix := fieldsPrefix(fields, level)
 
 	ts := record.Time
 	if ts.IsZero() {

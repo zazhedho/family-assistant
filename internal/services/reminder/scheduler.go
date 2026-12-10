@@ -105,15 +105,8 @@ func (s *ReminderScheduler) Run(ctx context.Context) {
 		return
 	default:
 	}
-	if err := s.reconcileReminderIndex(ctx); err != nil {
-		s.indexDegraded = true
-		logger.WriteLog(logger.LogLevelError, fmt.Sprintf("reminder scheduler index reconciliation: %v", err))
-	} else {
-		s.indexDegraded = false
-	}
-	if err := s.RunOnce(ctx, time.Now().UTC()); err != nil {
-		logger.WriteLog(logger.LogLevelError, fmt.Sprintf("reminder scheduler: %v", err))
-	}
+	s.reconcileAndTrackDegraded(ctx)
+	s.runOnceLogged(ctx, time.Now().UTC())
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	reconcileTicker := time.NewTicker(s.indexReconcileInterval)
@@ -123,17 +116,25 @@ func (s *ReminderScheduler) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			if err := s.RunOnce(ctx, now.UTC()); err != nil {
-				logger.WriteLog(logger.LogLevelError, fmt.Sprintf("reminder scheduler: %v", err))
-			}
+			s.runOnceLogged(ctx, now.UTC())
 		case <-reconcileTicker.C:
-			if err := s.reconcileReminderIndex(ctx); err != nil {
-				s.indexDegraded = true
-				logger.WriteLog(logger.LogLevelError, fmt.Sprintf("reminder scheduler index reconciliation: %v", err))
-			} else {
-				s.indexDegraded = false
-			}
+			s.reconcileAndTrackDegraded(ctx)
 		}
+	}
+}
+
+func (s *ReminderScheduler) reconcileAndTrackDegraded(ctx context.Context) {
+	if err := s.reconcileReminderIndex(ctx); err != nil {
+		s.indexDegraded = true
+		logger.WriteLog(logger.LogLevelError, fmt.Sprintf("reminder scheduler index reconciliation: %v", err))
+	} else {
+		s.indexDegraded = false
+	}
+}
+
+func (s *ReminderScheduler) runOnceLogged(ctx context.Context, now time.Time) {
+	if err := s.RunOnce(ctx, now); err != nil {
+		logger.WriteLog(logger.LogLevelError, fmt.Sprintf("reminder scheduler: %v", err))
 	}
 }
 
@@ -158,30 +159,39 @@ func (s *ReminderScheduler) RunOnce(ctx context.Context, now time.Time) error {
 	var failures []error
 	for i := range due {
 		release, deliveryErr := s.deliver(ctx, &due[i], now)
-		if deliveryErr == nil {
-			if s.index != nil {
-				if err := s.index.Remove(ctx, due[i].ID); err != nil {
-					failures = append(failures, fmt.Errorf("remove sent reminder %s from index: %w", due[i].ID, err))
-				}
-			}
-			continue
-		}
-		failures = append(failures, fmt.Errorf("reminder %s: %w", due[i].ID, deliveryErr))
-		if release {
-			if due[i].NotificationClaimedAt == nil {
-				failures = append(failures, fmt.Errorf("release reminder %s: claim timestamp is missing", due[i].ID))
-				continue
-			}
-			if releaseErr := s.reminders.ReleaseNotificationClaim(ctx, due[i].ID, *due[i].NotificationClaimedAt); releaseErr != nil {
-				if errors.Is(releaseErr, domainreminder.ErrStatusConflict) {
-					logger.WriteLog(logger.LogLevelWarn, fmt.Sprintf("reminder changed before claim release: reminder %s", due[i].ID))
-					continue
-				}
-				failures = append(failures, fmt.Errorf("release reminder %s: %w", due[i].ID, releaseErr))
-			}
-		}
+		failures = append(failures, s.settleDelivery(ctx, &due[i], release, deliveryErr)...)
 	}
 	return errors.Join(failures...)
+}
+
+// settleDelivery drops a sent reminder from the index or, on failure, releases
+// its claim when the delivery asked for it. It returns the errors to report.
+func (s *ReminderScheduler) settleDelivery(ctx context.Context, reminder *domainreminder.Reminder, release bool, deliveryErr error) []error {
+	if deliveryErr == nil {
+		if s.index == nil {
+			return nil
+		}
+		if err := s.index.Remove(ctx, reminder.ID); err != nil {
+			return []error{fmt.Errorf("remove sent reminder %s from index: %w", reminder.ID, err)}
+		}
+		return nil
+	}
+	failures := []error{fmt.Errorf("reminder %s: %w", reminder.ID, deliveryErr)}
+	if !release {
+		return failures
+	}
+	if reminder.NotificationClaimedAt == nil {
+		return append(failures, fmt.Errorf("release reminder %s: claim timestamp is missing", reminder.ID))
+	}
+	releaseErr := s.reminders.ReleaseNotificationClaim(ctx, reminder.ID, *reminder.NotificationClaimedAt)
+	if releaseErr == nil {
+		return failures
+	}
+	if errors.Is(releaseErr, domainreminder.ErrStatusConflict) {
+		logger.WriteLog(logger.LogLevelWarn, fmt.Sprintf("reminder changed before claim release: reminder %s", reminder.ID))
+		return failures
+	}
+	return append(failures, fmt.Errorf("release reminder %s: %w", reminder.ID, releaseErr))
 }
 
 func (s *ReminderScheduler) useDatabaseFallback(now time.Time) bool {

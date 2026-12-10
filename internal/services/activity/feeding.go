@@ -69,22 +69,14 @@ func feedingCreate(subject string, details domainactivity.Details, reportedAt ti
 // regenerates the note only if the stored one was backend-generated. A note a
 // person wrote (legacy prose feedings included) is never replaced.
 func feedingUpdate(stored string, activity *domainactivity.Activity, fields *domainactivity.UpdateFields, merged domainactivity.Details, validate func() error) error {
-	storedFeeding := stored == "feeding"
-	if storedFeeding {
-		for _, key := range domainactivity.FeedingReportedKeys() {
-			if _, ok := fields.DetailsPatch[key]; ok {
-				return &serviceauthorization.ValidationError{Field: "details", Reason: key + " can only be set by the feeding leftover report"}
-			}
+	if stored == "feeding" {
+		if key, ok := reportedKeyIn(fields.DetailsPatch); ok {
+			return &serviceauthorization.ValidationError{Field: "details", Reason: key + " can only be set by the feeding leftover report"}
 		}
-	}
-	// A record turned into a feeding must not carry a report it never went
-	// through the report tool for; the caller may remove those keys with null.
-	if !storedFeeding {
-		for _, key := range domainactivity.FeedingReportedKeys() {
-			if _, ok := merged[key]; ok {
-				return &serviceauthorization.ValidationError{Field: "details", Reason: key + " can only be set by the feeding leftover report; remove it when changing the kind to feeding"}
-			}
-		}
+	} else if key, ok := reportedKeyIn(merged); ok {
+		// A record turned into a feeding must not carry a report it never went
+		// through the report tool for; the caller may remove those keys with null.
+		return &serviceauthorization.ValidationError{Field: "details", Reason: key + " can only be set by the feeding leftover report; remove it when changing the kind to feeding"}
 	}
 	if err := validate(); err != nil {
 		return err
@@ -98,6 +90,16 @@ func feedingUpdate(stored string, activity *domainactivity.Activity, fields *dom
 		fields.Note = &note
 	}
 	return nil
+}
+
+// reportedKeyIn returns the first feeding-report key present in details.
+func reportedKeyIn(details domainactivity.Details) (string, bool) {
+	for _, key := range domainactivity.FeedingReportedKeys() {
+		if _, ok := details[key]; ok {
+			return key, true
+		}
+	}
+	return "", false
 }
 
 // splitFeedingReport separates the reported keys of validated feeding details

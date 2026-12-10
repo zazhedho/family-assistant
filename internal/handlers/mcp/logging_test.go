@@ -105,36 +105,41 @@ func TestMCPAuthMiddlewarePreservesOrCreatesLogID(t *testing.T) {
 		{name: "create id when absent"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			if tt.shouldReuse {
-				ctx = logger.WithLogMetadata(ctx, tt.logID, "")
-			}
-			var got string
-			next := http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
-				got = logger.LogIDFromContext(request.Context())
-			})
-			handler := NewAuthMiddleware(config.MCPConfig{ServerKey: "mcp-key"}).Handler(next)
-			request := httptest.NewRequest(http.MethodPost, "/mcp", nil).WithContext(ctx)
-			request.Header.Set("Authorization", "Bearer mcp-key")
-			handler.ServeHTTP(httptest.NewRecorder(), request)
-
-			if got == "" {
-				t.Fatal("expected middleware to propagate a log ID")
-			}
-			if tt.shouldReuse {
-				if got != tt.logID {
-					t.Fatalf("log ID = %q, want existing %q", got, tt.logID)
-				}
-				return
-			}
-			id, err := uuid.Parse(got)
-			if err != nil {
-				t.Fatalf("generated log ID %q is not a UUID: %v", got, err)
-			}
-			if version := id.Version(); version != 7 {
-				t.Fatalf("generated log ID version = %d, want UUIDv7 from utils.CreateUUID", version)
-			}
+			assertAuthMiddlewareLogID(t, tt.logID, tt.shouldReuse)
 		})
+	}
+}
+
+func assertAuthMiddlewareLogID(t *testing.T, logID string, shouldReuse bool) {
+	t.Helper()
+	ctx := context.Background()
+	if shouldReuse {
+		ctx = logger.WithLogMetadata(ctx, logID, "")
+	}
+	var got string
+	next := http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		got = logger.LogIDFromContext(request.Context())
+	})
+	handler := NewAuthMiddleware(config.MCPConfig{ServerKey: "mcp-key"}).Handler(next)
+	request := httptest.NewRequest(http.MethodPost, "/mcp", nil).WithContext(ctx)
+	request.Header.Set("Authorization", "Bearer mcp-key")
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+
+	if got == "" {
+		t.Fatal("expected middleware to propagate a log ID")
+	}
+	if shouldReuse {
+		if got != logID {
+			t.Fatalf("log ID = %q, want existing %q", got, logID)
+		}
+		return
+	}
+	id, err := uuid.Parse(got)
+	if err != nil {
+		t.Fatalf("generated log ID %q is not a UUID: %v", got, err)
+	}
+	if version := id.Version(); version != 7 {
+		t.Fatalf("generated log ID version = %d, want UUIDv7 from utils.CreateUUID", version)
 	}
 }
 

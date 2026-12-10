@@ -114,67 +114,12 @@ func (s *service) Create(ctx context.Context, userID string, input dto.Invitatio
 	userID = strings.TrimSpace(userID)
 	spaceID := strings.TrimSpace(input.SpaceID)
 	roleName := utils.NormalizeKey(input.RoleName)
-	if userID == "" {
-		err = &serviceauthorization.ValidationError{Field: "user_id", Reason: reasonRequired}
-		s.writeFailure(ctx, "", "", userID, err)
+	normalizedEmail, err := s.validateCreateInput(ctx, userID, spaceID, roleName, input.InvitedEmail)
+	if err != nil {
 		return nil, "", err
 	}
-	if spaceID == "" {
-		err = &serviceauthorization.ValidationError{Field: "space_id", Reason: reasonRequired}
-		s.writeFailure(ctx, spaceID, "", userID, err)
-		return nil, "", err
-	}
-	if !validTargetRole(roleName) {
-		err = &serviceauthorization.ValidationError{Field: "role_name", Reason: invalidTargetRoleReason}
-		s.writeFailure(ctx, spaceID, roleName, userID, err)
-		return nil, "", err
-	}
-
-	normalizedEmail := ""
-	if strings.TrimSpace(input.InvitedEmail) != "" {
-		normalizedEmail = utils.SanitizeEmail(input.InvitedEmail)
-		if normalizedEmail == "" {
-			err = &serviceauthorization.ValidationError{Field: "invited_email", Reason: "must be a valid email"}
-			s.writeFailure(ctx, spaceID, roleName, userID, err)
-			return nil, "", err
-		}
-	}
-	if s.spaces == nil {
-		err = errors.New("space repository is not configured")
-		s.writeFailure(ctx, spaceID, roleName, userID, err)
-		return nil, "", err
-	}
-	actorMembership, lookupErr := s.spaces.FindActiveMembership(ctx, userID, spaceID)
-	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		lookupErr = ErrNotFound
-	}
-	if lookupErr != nil {
-		s.writeFailure(ctx, spaceID, roleName, userID, lookupErr)
-		return nil, "", lookupErr
-	}
-	if actorMembership == nil {
-		err = ErrNotFound
-		s.writeFailure(ctx, spaceID, roleName, userID, err)
-		return nil, "", err
-	}
-	if strings.TrimSpace(actorMembership.SpaceID) != spaceID {
-		err = ErrNotFound
-		s.writeFailure(ctx, spaceID, roleName, userID, err)
-		return nil, "", err
-	}
-	if actorMembership.SpaceType != domainspace.TypeShared || actorMembership.Status != domainspace.StatusActive {
-		err = ErrForbidden
-		s.writeFailure(ctx, spaceID, roleName, userID, err)
-		return nil, "", err
-	}
-	allowed, permissionErr := s.hasPermission(ctx, actorMembership.RoleID, createPermission)
-	if permissionErr != nil {
-		s.writeFailure(ctx, spaceID, roleName, userID, permissionErr)
-		return nil, "", permissionErr
-	}
-	if !allowed {
-		err = ErrForbidden
-		s.writeFailure(ctx, spaceID, roleName, userID, err)
+	actorMembership, err := s.authorizeCreate(ctx, userID, spaceID, roleName)
+	if err != nil {
 		return nil, "", err
 	}
 	if s.roles == nil {
@@ -234,6 +179,62 @@ func (s *service) Create(ctx context.Context, userID string, input dto.Invitatio
 	event.Message = "Created space invitation"
 	s.writeAudit(ctx, event)
 	return created, rawToken, nil
+}
+
+// failCreate audits a failed create and returns err unchanged.
+func (s *service) failCreate(ctx context.Context, spaceID, roleName, userID string, err error) error {
+	s.writeFailure(ctx, spaceID, roleName, userID, err)
+	return err
+}
+
+// validateCreateInput checks the request fields and returns the normalized
+// invited email, auditing any failure.
+func (s *service) validateCreateInput(ctx context.Context, userID, spaceID, roleName, invitedEmail string) (string, error) {
+	if userID == "" {
+		return "", s.failCreate(ctx, "", "", userID, &serviceauthorization.ValidationError{Field: "user_id", Reason: reasonRequired})
+	}
+	if spaceID == "" {
+		return "", s.failCreate(ctx, spaceID, "", userID, &serviceauthorization.ValidationError{Field: "space_id", Reason: reasonRequired})
+	}
+	if !validTargetRole(roleName) {
+		return "", s.failCreate(ctx, spaceID, roleName, userID, &serviceauthorization.ValidationError{Field: "role_name", Reason: invalidTargetRoleReason})
+	}
+	if strings.TrimSpace(invitedEmail) == "" {
+		return "", nil
+	}
+	normalizedEmail := utils.SanitizeEmail(invitedEmail)
+	if normalizedEmail == "" {
+		return "", s.failCreate(ctx, spaceID, roleName, userID, &serviceauthorization.ValidationError{Field: "invited_email", Reason: "must be a valid email"})
+	}
+	return normalizedEmail, nil
+}
+
+// authorizeCreate resolves the actor's membership and checks it may invite.
+func (s *service) authorizeCreate(ctx context.Context, userID, spaceID, roleName string) (*domainspace.ResolvedMembership, error) {
+	if s.spaces == nil {
+		return nil, s.failCreate(ctx, spaceID, roleName, userID, errors.New("space repository is not configured"))
+	}
+	actorMembership, lookupErr := s.spaces.FindActiveMembership(ctx, userID, spaceID)
+	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+		lookupErr = ErrNotFound
+	}
+	if lookupErr != nil {
+		return nil, s.failCreate(ctx, spaceID, roleName, userID, lookupErr)
+	}
+	if actorMembership == nil || strings.TrimSpace(actorMembership.SpaceID) != spaceID {
+		return nil, s.failCreate(ctx, spaceID, roleName, userID, ErrNotFound)
+	}
+	if actorMembership.SpaceType != domainspace.TypeShared || actorMembership.Status != domainspace.StatusActive {
+		return nil, s.failCreate(ctx, spaceID, roleName, userID, ErrForbidden)
+	}
+	allowed, permissionErr := s.hasPermission(ctx, actorMembership.RoleID, createPermission)
+	if permissionErr != nil {
+		return nil, s.failCreate(ctx, spaceID, roleName, userID, permissionErr)
+	}
+	if !allowed {
+		return nil, s.failCreate(ctx, spaceID, roleName, userID, ErrForbidden)
+	}
+	return actorMembership, nil
 }
 
 func (s *service) Accept(ctx context.Context, rawToken string, user domainuser.Users) (*domainspace.Member, error) {

@@ -24,6 +24,19 @@ type Definition struct {
 	GrantRoleActions map[string][]string
 }
 
+// normalizeUnique normalizes keys, dropping empties and duplicates; never nil.
+func normalizeUnique(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		item = utils.NormalizeKey(item)
+		if item == "" || slices.Contains(out, item) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func (d Definition) Normalize() Definition {
 	d.Name = utils.NormalizeKey(d.Name)
 	d.DisplayName = strings.TrimSpace(d.DisplayName)
@@ -39,25 +52,8 @@ func (d Definition) Normalize() Definition {
 		d.Actions = append([]string{}, defaultActions...)
 	}
 
-	normalizedActions := make([]string, 0, len(d.Actions))
-	for _, action := range d.Actions {
-		action = utils.NormalizeKey(action)
-		if action == "" || slices.Contains(normalizedActions, action) {
-			continue
-		}
-		normalizedActions = append(normalizedActions, action)
-	}
-	d.Actions = normalizedActions
-
-	normalizedRoles := make([]string, 0, len(d.GrantRoles))
-	for _, role := range d.GrantRoles {
-		role = utils.NormalizeKey(role)
-		if role == "" || slices.Contains(normalizedRoles, role) {
-			continue
-		}
-		normalizedRoles = append(normalizedRoles, role)
-	}
-	d.GrantRoles = normalizedRoles
+	d.Actions = normalizeUnique(d.Actions)
+	d.GrantRoles = normalizeUnique(d.GrantRoles)
 
 	normalizedRoleActions := make(map[string][]string, len(d.GrantRoleActions))
 	for role, actions := range d.GrantRoleActions {
@@ -65,16 +61,7 @@ func (d Definition) Normalize() Definition {
 		if role == "" {
 			continue
 		}
-
-		normalizedActions := make([]string, 0, len(actions))
-		for _, action := range actions {
-			action = utils.NormalizeKey(action)
-			if action == "" || slices.Contains(normalizedActions, action) {
-				continue
-			}
-			normalizedActions = append(normalizedActions, action)
-		}
-		if len(normalizedActions) > 0 {
+		if normalizedActions := normalizeUnique(actions); len(normalizedActions) > 0 {
 			normalizedRoleActions[role] = normalizedActions
 		}
 	}

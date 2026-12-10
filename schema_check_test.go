@@ -40,24 +40,29 @@ func TestCheckActivityColumnsLogsMissingColumns(t *testing.T) {
 				t.Fatalf("missing = %v, want %v", got, tc.missing)
 			}
 			out := buf.String()
-			if len(tc.missing) == 0 {
-				if out != "" {
-					t.Fatalf("unexpected log: %s", out)
-				}
-			} else {
-				if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "ALTER") {
-					t.Fatalf("log = %s, want an ERROR with the ALTER hint", out)
-				}
-				for _, c := range tc.missing {
-					if !strings.Contains(out, "space_activities."+c) {
-						t.Fatalf("log = %s, want column %s named", out, c)
-					}
-				}
-			}
+			assertActivityColumnsLog(t, out, tc.missing)
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func assertActivityColumnsLog(t *testing.T, out string, missing []string) {
+	t.Helper()
+	if len(missing) == 0 {
+		if out != "" {
+			t.Fatalf("unexpected log: %s", out)
+		}
+		return
+	}
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "ALTER") {
+		t.Fatalf("log = %s, want an ERROR with the ALTER hint", out)
+	}
+	for _, c := range missing {
+		if !strings.Contains(out, "space_activities."+c) {
+			t.Fatalf("log = %s, want column %s named", out, c)
+		}
 	}
 }
 
@@ -106,24 +111,29 @@ func TestSchemaCheckFinanceTablesLogsMissingTables(t *testing.T) {
 				t.Fatalf("missing = %v, want %v", got, tc.missing)
 			}
 			out := buf.String()
-			if len(tc.missing) == 0 {
-				if out != "" {
-					t.Fatalf("unexpected log: %s", out)
-				}
-			} else {
-				if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "000013") {
-					t.Fatalf("log = %s, want an ERROR naming migration 000013", out)
-				}
-				for _, name := range tc.missing {
-					if !strings.Contains(out, name) {
-						t.Fatalf("log = %s, want table %s named", out, name)
-					}
-				}
-			}
+			assertFinanceTablesLog(t, out, tc.missing)
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func assertFinanceTablesLog(t *testing.T, out string, missing []string) {
+	t.Helper()
+	if len(missing) == 0 {
+		if out != "" {
+			t.Fatalf("unexpected log: %s", out)
+		}
+		return
+	}
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "000013") {
+		t.Fatalf("log = %s, want an ERROR naming migration 000013", out)
+	}
+	for _, name := range missing {
+		if !strings.Contains(out, name) {
+			t.Fatalf("log = %s, want table %s named", out, name)
+		}
 	}
 }
 

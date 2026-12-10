@@ -43,9 +43,7 @@ func ActivityCreateWithReminder(ctx context.Context, resolver interfaceidentity.
 		return ActivityCreateWithReminderOutput{}, MapToolError(&serviceauthorization.ValidationError{Field: "title", Reason: "is required"})
 	}
 
-	hasScheduledAt := strings.TrimSpace(input.Reminder.ScheduledAt) != ""
-	hasAfterMinutes := input.Reminder.AfterMinutes != nil
-	if hasScheduledAt == hasAfterMinutes {
+	if (strings.TrimSpace(input.Reminder.ScheduledAt) != "") == (input.Reminder.AfterMinutes != nil) {
 		return ActivityCreateWithReminderOutput{}, MapToolError(&serviceauthorization.ValidationError{Field: "schedule", Reason: "exactly one of scheduled_at or after_minutes is required"})
 	}
 
@@ -54,27 +52,9 @@ func ActivityCreateWithReminder(ctx context.Context, resolver interfaceidentity.
 		return ActivityCreateWithReminderOutput{}, MapToolError(err)
 	}
 	input.Activity.OccurredAt = occurredAt.Format(time.RFC3339Nano)
-	var scheduledAt *time.Time
-	if hasScheduledAt {
-		var err error
-		scheduledAt, err = utils.ParseRFC3339(input.Reminder.ScheduledAt, "scheduled_at", true)
-		if err != nil {
-			return ActivityCreateWithReminderOutput{}, MapToolError(err)
-		}
-	} else {
-		afterMinutes := *input.Reminder.AfterMinutes
-		if afterMinutes <= 0 {
-			return ActivityCreateWithReminderOutput{}, MapToolError(&serviceauthorization.ValidationError{Field: "after_minutes", Reason: "must be a positive integer"})
-		}
-		const maxAfterMinutes = (1<<63 - 1) / time.Minute
-		if time.Duration(afterMinutes) > maxAfterMinutes {
-			return ActivityCreateWithReminderOutput{}, MapToolError(&serviceauthorization.ValidationError{Field: "after_minutes", Reason: "is too large"})
-		}
-		computed := occurredAt.Add(time.Duration(afterMinutes) * time.Minute)
-		if computed.Year() > 9999 {
-			return ActivityCreateWithReminderOutput{}, MapToolError(&serviceauthorization.ValidationError{Field: "after_minutes", Reason: "produces a time outside the RFC3339 range"})
-		}
-		scheduledAt = &computed
+	scheduledAt, err := reminderScheduledAt(input.Reminder, occurredAt)
+	if err != nil {
+		return ActivityCreateWithReminderOutput{}, MapToolError(err)
 	}
 
 	assignee, err := utils.ParseOptionalUUID(input.Reminder.AssigneeMemberID, "assignee_member_id")
@@ -82,12 +62,9 @@ func ActivityCreateWithReminder(ctx context.Context, resolver interfaceidentity.
 		return ActivityCreateWithReminderOutput{}, MapToolError(err)
 	}
 
-	replaceKey := ""
-	if input.Reminder.ReplacePrevious {
-		replaceKey = strings.TrimSpace(input.Activity.Kind)
-		if replaceKey == "" {
-			return ActivityCreateWithReminderOutput{}, MapToolError(&serviceauthorization.ValidationError{Field: "replace_previous", Reason: "requires an activity kind"})
-		}
+	replaceKey, err := reminderReplaceKey(input.Reminder, input.Activity.Kind)
+	if err != nil {
+		return ActivityCreateWithReminderOutput{}, MapToolError(err)
 	}
 
 	activity, err := ActivityCreate(ctx, resolver, activityService, input.Activity)
@@ -113,4 +90,34 @@ func ActivityCreateWithReminder(ctx context.Context, resolver interfaceidentity.
 		}, nil
 	}
 	return ActivityCreateWithReminderOutput{Status: "created", Activity: activity, Reminder: &reminder}, nil
+}
+
+func reminderScheduledAt(reminder ActivityReminderInput, occurredAt *time.Time) (*time.Time, error) {
+	if strings.TrimSpace(reminder.ScheduledAt) != "" {
+		return utils.ParseRFC3339(reminder.ScheduledAt, "scheduled_at", true)
+	}
+	afterMinutes := *reminder.AfterMinutes
+	if afterMinutes <= 0 {
+		return nil, &serviceauthorization.ValidationError{Field: "after_minutes", Reason: "must be a positive integer"}
+	}
+	const maxAfterMinutes = (1<<63 - 1) / time.Minute
+	if time.Duration(afterMinutes) > maxAfterMinutes {
+		return nil, &serviceauthorization.ValidationError{Field: "after_minutes", Reason: "is too large"}
+	}
+	computed := occurredAt.Add(time.Duration(afterMinutes) * time.Minute)
+	if computed.Year() > 9999 {
+		return nil, &serviceauthorization.ValidationError{Field: "after_minutes", Reason: "produces a time outside the RFC3339 range"}
+	}
+	return &computed, nil
+}
+
+func reminderReplaceKey(reminder ActivityReminderInput, activityKind string) (string, error) {
+	if !reminder.ReplacePrevious {
+		return "", nil
+	}
+	replaceKey := strings.TrimSpace(activityKind)
+	if replaceKey == "" {
+		return "", &serviceauthorization.ValidationError{Field: "replace_previous", Reason: "requires an activity kind"}
+	}
+	return replaceKey, nil
 }

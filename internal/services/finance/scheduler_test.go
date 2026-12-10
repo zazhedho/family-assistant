@@ -49,15 +49,7 @@ func (f *postFake) PostDueRecurring(_ context.Context, now time.Time, limit, max
 			continue
 		}
 		limit--
-		var staged []domainfinance.Transaction
-		occ, err := rec.NextRunAt, error(nil)
-		for len(staged) < maxPer && !occ.After(now) && err == nil {
-			var tx domainfinance.Transaction
-			if tx, err = build(*rec, occ); err == nil {
-				staged = append(staged, tx)
-				occ = domainfinance.NextOccurrence(*rec, occ)
-			}
-		}
+		staged, occ, err := stageOccurrences(rec, now, maxPer, build)
 		issue := domainfinance.RecurringIssue{RecurringID: rec.ID, SpaceID: rec.SpaceID, MemberID: rec.CreatedByMemberID}
 		var pauseErr *domainfinance.PauseError
 		switch {
@@ -75,14 +67,32 @@ func (f *postFake) PostDueRecurring(_ context.Context, now time.Time, limit, max
 			occ = domainfinance.NextOccurrence(*rec, occ)
 		}
 		rec.NextRunAt = occ
-		for _, tx := range staged {
-			f.txs = append(f.txs, tx)
-			res.Posted = append(res.Posted, domainfinance.PostedOccurrence{
-				RecurringID: rec.ID, SpaceID: rec.SpaceID, TransactionID: tx.ID, MemberID: tx.CreatedByMemberID, OccurredAt: tx.OccurredAt,
-			})
-		}
+		f.recordPosted(&res, rec, staged)
 	}
 	return res, nil
+}
+
+// stageOccurrences builds up to maxPer due occurrences, stopping at the first build error.
+func stageOccurrences(rec *domainfinance.Recurring, now time.Time, maxPer int, build domainfinance.RecurringBuildFunc) ([]domainfinance.Transaction, time.Time, error) {
+	var staged []domainfinance.Transaction
+	occ, err := rec.NextRunAt, error(nil)
+	for len(staged) < maxPer && !occ.After(now) && err == nil {
+		var tx domainfinance.Transaction
+		if tx, err = build(*rec, occ); err == nil {
+			staged = append(staged, tx)
+			occ = domainfinance.NextOccurrence(*rec, occ)
+		}
+	}
+	return staged, occ, err
+}
+
+func (f *postFake) recordPosted(res *domainfinance.PostResult, rec *domainfinance.Recurring, staged []domainfinance.Transaction) {
+	for _, tx := range staged {
+		f.txs = append(f.txs, tx)
+		res.Posted = append(res.Posted, domainfinance.PostedOccurrence{
+			RecurringID: rec.ID, SpaceID: rec.SpaceID, TransactionID: tx.ID, MemberID: tx.CreatedByMemberID, OccurredAt: tx.OccurredAt,
+		})
+	}
 }
 
 type membersFake struct {

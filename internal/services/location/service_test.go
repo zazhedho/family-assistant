@@ -231,6 +231,31 @@ func TestLocationServiceReadMethodsReturnRepositoryErrors(t *testing.T) {
 	}
 }
 
+func fallbackLocationBody(t *testing.T, req *http.Request) string {
+	t.Helper()
+	body := `{}`
+	switch {
+	case strings.Contains(req.URL.Path, "/api/locations/provinces"):
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"16","name":"Sumatera Selatan"}]}`
+	case strings.Contains(req.URL.Path, "/api/locations/regencies"):
+		if got := req.URL.Query().Get("province_code"); got != "16" {
+			t.Fatalf("expected province_code 16, got %q", got)
+		}
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"71","name":"Kota Palembang"}]}`
+	case strings.Contains(req.URL.Path, "/api/locations/districts"):
+		if got := req.URL.Query().Get("regency_code"); got != "71" {
+			t.Fatalf("expected regency_code 71, got %q", got)
+		}
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"01","name":"Ilir Timur I"}]}`
+	case strings.Contains(req.URL.Path, "/api/locations/villages"):
+		if got := req.URL.Query().Get("district_code"); got != "01" {
+			t.Fatalf("expected district_code 01, got %q", got)
+		}
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"1001","name":"Sungai Pangeran"}]}`
+	}
+	return body
+}
+
 func TestLocationServiceReadMethodsFallbackToLocationServiceWhenRepositoryEmpty(t *testing.T) {
 	repo := &locationRepoTestDouble{
 		city:     domainlocation.City{Code: "1671", ProvinceCode: "16", Name: "Palembang"},
@@ -239,27 +264,7 @@ func TestLocationServiceReadMethodsFallbackToLocationServiceWhenRepositoryEmpty(
 	svc := &LocationService{
 		Repo: repo,
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			body := `{}`
-			switch {
-			case strings.Contains(req.URL.Path, "/api/locations/provinces"):
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"16","name":"Sumatera Selatan"}]}`
-			case strings.Contains(req.URL.Path, "/api/locations/regencies"):
-				if got := req.URL.Query().Get("province_code"); got != "16" {
-					t.Fatalf("expected province_code 16, got %q", got)
-				}
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"71","name":"Kota Palembang"}]}`
-			case strings.Contains(req.URL.Path, "/api/locations/districts"):
-				if got := req.URL.Query().Get("regency_code"); got != "71" {
-					t.Fatalf("expected regency_code 71, got %q", got)
-				}
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"01","name":"Ilir Timur I"}]}`
-			case strings.Contains(req.URL.Path, "/api/locations/villages"):
-				if got := req.URL.Query().Get("district_code"); got != "01" {
-					t.Fatalf("expected district_code 01, got %q", got)
-				}
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"1001","name":"Sungai Pangeran"}]}`
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fallbackLocationBody(t, req))), Header: make(http.Header)}, nil
 		})},
 	}
 	ctx := context.Background()
@@ -453,37 +458,42 @@ func TestFetchLocationMapHandlesHTTPResponses(t *testing.T) {
 	}
 }
 
+func scopedLocationBody(t *testing.T, req *http.Request) string {
+	t.Helper()
+	body := `{}`
+	switch {
+	case strings.Contains(req.URL.Path, "/api/locations/provinces"):
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"31","full_code":"31","name":"DKI Jakarta","level":"province"}]}`
+	case strings.Contains(req.URL.Path, "/api/locations/regencies"):
+		if got := req.URL.Query().Get("province_code"); got != "31" {
+			t.Fatalf("expected province_code 31, got %q", got)
+		}
+		if got := req.URL.Query().Get("code_format"); got != "short" {
+			t.Fatalf("expected short code format, got %q", got)
+		}
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"71","full_code":"31.71","name":"Jakarta Selatan","level":"regency","parent_code":"31"}]}`
+	case strings.Contains(req.URL.Path, "/api/locations/districts"):
+		if got := req.URL.Query().Get("regency_code"); got != "71" {
+			t.Fatalf("expected regency_code 71, got %q", got)
+		}
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"01","full_code":"31.71.01","name":"Tebet","level":"district","parent_code":"31.71"}]}`
+	case strings.Contains(req.URL.Path, "/api/locations/villages"):
+		if got := req.URL.Query().Get("district_code"); got != "01" {
+			t.Fatalf("expected district_code 01, got %q", got)
+		}
+		body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"01","full_code":"31.71.01.0001","name":"Tebet Barat","level":"village","parent_code":"31.71.01"}]}`
+	}
+	return body
+}
+
 func TestLocationFetchScopedLevelsAndSyncAll(t *testing.T) {
 	repo := &locationRepoTestDouble{}
 	svc := &LocationService{
 		Repo: repo,
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			body := `{}`
-			switch {
-			case strings.Contains(req.URL.Path, "/api/locations/provinces"):
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"31","full_code":"31","name":"DKI Jakarta","level":"province"}]}`
-			case strings.Contains(req.URL.Path, "/api/locations/regencies"):
-				if got := req.URL.Query().Get("province_code"); got != "31" {
-					t.Fatalf("expected province_code 31, got %q", got)
-				}
-				if got := req.URL.Query().Get("code_format"); got != "short" {
-					t.Fatalf("expected short code format, got %q", got)
-				}
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"71","full_code":"31.71","name":"Jakarta Selatan","level":"regency","parent_code":"31"}]}`
-			case strings.Contains(req.URL.Path, "/api/locations/districts"):
-				if got := req.URL.Query().Get("regency_code"); got != "71" {
-					t.Fatalf("expected regency_code 71, got %q", got)
-				}
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"01","full_code":"31.71.01","name":"Tebet","level":"district","parent_code":"31.71"}]}`
-			case strings.Contains(req.URL.Path, "/api/locations/villages"):
-				if got := req.URL.Query().Get("district_code"); got != "01" {
-					t.Fatalf("expected district_code 01, got %q", got)
-				}
-				body = `{"log_id":"test","code":200,"status":true,"message":"Success","data":[{"code":"01","full_code":"31.71.01.0001","name":"Tebet Barat","level":"village","parent_code":"31.71.01"}]}`
-			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(body)),
+				Body:       io.NopCloser(strings.NewReader(scopedLocationBody(t, req))),
 				Header:     make(http.Header),
 			}, nil
 		})},

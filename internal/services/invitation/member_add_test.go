@@ -112,31 +112,41 @@ func TestMemberAddPreviewHasNoWrite(t *testing.T) {
 
 func TestMemberAddWithMatchingNameAddsOnceAndAuditsIDsOnly(t *testing.T) {
 	for _, confirm := range []string{memberAddName, "  siti NURHALIZA \n"} {
-		repo, audit := targetRepo(), &invitationAuditStub{}
-		svc := memberAddService(repo, ownerMembership(), nil, audit)
-		res, err := svc.AddMemberByPhone(context.Background(), "user-owner", memberAddInput(confirm))
-		if err != nil {
-			t.Fatalf("add: %v", err)
+		checkMemberAddWithMatchingName(t, confirm)
+	}
+}
+
+func checkMemberAddWithMatchingName(t *testing.T, confirm string) {
+	t.Helper()
+	repo, audit := targetRepo(), &invitationAuditStub{}
+	svc := memberAddService(repo, ownerMembership(), nil, audit)
+	res, err := svc.AddMemberByPhone(context.Background(), "user-owner", memberAddInput(confirm))
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if !res.Added || res.Member == nil || res.Member.UserID != memberAddTargetID {
+		t.Fatalf("result = %+v", res)
+	}
+	if repo.addCalls != 1 || repo.addSpaceID != "space-1" || repo.addUserID != memberAddTargetID || repo.addRoleID != "role-member" {
+		t.Fatalf("add call = %d %q %q %q", repo.addCalls, repo.addSpaceID, repo.addUserID, repo.addRoleID)
+	}
+	if len(audit.events) != 1 || audit.events[0].Status != domainaudit.StatusSuccess {
+		t.Fatalf("audit = %+v", audit.events)
+	}
+	requireMemberAddAuditIDsOnly(t, audit.events[0])
+}
+
+func requireMemberAddAuditIDsOnly(t *testing.T, event domainaudit.AuditEvent) {
+	t.Helper()
+	encoded, _ := json.Marshal(event)
+	for _, secret := range []string{"2763", "6100", memberAddName, "Siti", "Nurhaliza"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("audit leaked %q: %s", secret, encoded)
 		}
-		if !res.Added || res.Member == nil || res.Member.UserID != memberAddTargetID {
-			t.Fatalf("result = %+v", res)
-		}
-		if repo.addCalls != 1 || repo.addSpaceID != "space-1" || repo.addUserID != memberAddTargetID || repo.addRoleID != "role-member" {
-			t.Fatalf("add call = %d %q %q %q", repo.addCalls, repo.addSpaceID, repo.addUserID, repo.addRoleID)
-		}
-		if len(audit.events) != 1 || audit.events[0].Status != domainaudit.StatusSuccess {
-			t.Fatalf("audit = %+v", audit.events)
-		}
-		encoded, _ := json.Marshal(audit.events[0])
-		for _, secret := range []string{"2763", "6100", memberAddName, "Siti", "Nurhaliza"} {
-			if strings.Contains(string(encoded), secret) {
-				t.Fatalf("audit leaked %q: %s", secret, encoded)
-			}
-		}
-		for _, id := range []string{"space-1", "member-owner", memberAddTargetID, "space_member"} {
-			if !strings.Contains(string(encoded), id) {
-				t.Fatalf("audit missing id %q: %s", id, encoded)
-			}
+	}
+	for _, id := range []string{"space-1", "member-owner", memberAddTargetID, "space_member"} {
+		if !strings.Contains(string(encoded), id) {
+			t.Fatalf("audit missing id %q: %s", id, encoded)
 		}
 	}
 }
@@ -195,21 +205,26 @@ func TestMemberAddAuthorization(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			repo, audit := targetRepo(), &invitationAuditStub{}
-			svc := memberAddService(repo, tc.membership, tc.lookupErr, audit)
-			for _, confirm := range []string{"", memberAddName} {
-				_, err := svc.AddMemberByPhone(context.Background(), "user-x", memberAddInput(confirm))
-				if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
-					t.Fatalf("error = %v, want %v", err, tc.want)
-				}
-			}
-			if repo.addCalls != 0 || repo.findUserCalls != 0 {
-				t.Fatalf("unauthorized actor reached repo: add=%d find=%d", repo.addCalls, repo.findUserCalls)
-			}
-			if len(audit.events) != 2 {
-				t.Fatalf("want a failed audit per rejection, got %d", len(audit.events))
-			}
+			checkMemberAddRejected(t, tc.membership, tc.lookupErr, tc.want)
 		})
+	}
+}
+
+func checkMemberAddRejected(t *testing.T, membership *domainspace.ResolvedMembership, lookupErr, want error) {
+	t.Helper()
+	repo, audit := targetRepo(), &invitationAuditStub{}
+	svc := memberAddService(repo, membership, lookupErr, audit)
+	for _, confirm := range []string{"", memberAddName} {
+		_, err := svc.AddMemberByPhone(context.Background(), "user-x", memberAddInput(confirm))
+		if err == nil || (want != nil && !errors.Is(err, want)) {
+			t.Fatalf("error = %v, want %v", err, want)
+		}
+	}
+	if repo.addCalls != 0 || repo.findUserCalls != 0 {
+		t.Fatalf("unauthorized actor reached repo: add=%d find=%d", repo.addCalls, repo.findUserCalls)
+	}
+	if len(audit.events) != 2 {
+		t.Fatalf("want a failed audit per rejection, got %d", len(audit.events))
 	}
 }
 

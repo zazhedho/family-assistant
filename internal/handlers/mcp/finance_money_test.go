@@ -400,34 +400,10 @@ func TestFinanceInputSchemasAcceptNumberOrStringForMoney(t *testing.T) {
 
 func TestFinanceDescriptionsDescribeDecimalRupiah(t *testing.T) {
 	for _, tool := range financeToolSchemaList(t) {
-		for _, stale := range []string{"whole rupiah", "integer", "never a string", "never decimals"} {
-			if strings.Contains(strings.ToLower(tool.Description), stale) {
-				t.Errorf("%s description still says %q", tool.Name, stale)
-			}
-		}
+		assertNoStaleMoneyWording(t, tool)
 		assertContainsAll(t, tool.Description, "two decimals", "25000", "1005422.44", "decimal string")
-		var inputs []string
-		walkSchema(tool.Input, func(name string, prop map[string]any) {
-			desc, _ := prop["description"].(string)
-			if strings.Contains(strings.ToLower(desc), "whole rupiah") {
-				t.Errorf("%s.%s description still says whole rupiah: %s", tool.Name, name, desc)
-			}
-			if name == "amount" || name == "opening_balance" {
-				inputs = append(inputs, desc)
-				assertContainsAll(t, desc, "two decimals", "25000", "1005422.44")
-				if strings.Contains(strings.ToLower(desc), "integer") {
-					t.Errorf("%s.%s description still says integer: %s", tool.Name, name, desc)
-				}
-			}
-		})
-		walkSchema(tool.Output, func(name string, prop map[string]any) {
-			if moneyOutputFields[name] {
-				desc, _ := prop["description"].(string)
-				if !strings.Contains(desc, "decimal string") {
-					t.Errorf("%s output %s description = %q, want it to say decimal string", tool.Name, name, desc)
-				}
-			}
-		})
+		inputs := assertMoneyInputDescriptions(t, tool)
+		assertMoneyOutputDescriptions(t, tool)
 		if strings.Contains(tool.Name, "_update") && (strings.Contains(tool.Name, "transaction") || strings.Contains(tool.Name, "recurring")) {
 			for _, desc := range inputs {
 				assertContainsAll(t, desc, "null")
@@ -439,6 +415,46 @@ func TestFinanceDescriptionsDescribeDecimalRupiah(t *testing.T) {
 			assertContainsAll(t, tool.Description, "remaining", "negative")
 		}
 	}
+}
+
+func assertNoStaleMoneyWording(t *testing.T, tool financeToolSchemas) {
+	t.Helper()
+	for _, stale := range []string{"whole rupiah", "integer", "never a string", "never decimals"} {
+		if strings.Contains(strings.ToLower(tool.Description), stale) {
+			t.Errorf("%s description still says %q", tool.Name, stale)
+		}
+	}
+}
+
+func assertMoneyInputDescriptions(t *testing.T, tool financeToolSchemas) []string {
+	t.Helper()
+	var inputs []string
+	walkSchema(tool.Input, func(name string, prop map[string]any) {
+		desc, _ := prop["description"].(string)
+		if strings.Contains(strings.ToLower(desc), "whole rupiah") {
+			t.Errorf("%s.%s description still says whole rupiah: %s", tool.Name, name, desc)
+		}
+		if name == "amount" || name == "opening_balance" {
+			inputs = append(inputs, desc)
+			assertContainsAll(t, desc, "two decimals", "25000", "1005422.44")
+			if strings.Contains(strings.ToLower(desc), "integer") {
+				t.Errorf("%s.%s description still says integer: %s", tool.Name, name, desc)
+			}
+		}
+	})
+	return inputs
+}
+
+func assertMoneyOutputDescriptions(t *testing.T, tool financeToolSchemas) {
+	t.Helper()
+	walkSchema(tool.Output, func(name string, prop map[string]any) {
+		if moneyOutputFields[name] {
+			desc, _ := prop["description"].(string)
+			if !strings.Contains(desc, "decimal string") {
+				t.Errorf("%s output %s description = %q, want it to say decimal string", tool.Name, name, desc)
+			}
+		}
+	})
 }
 
 // Direct handler calls (no SDK in between): the text of a MoneyInput is parsed

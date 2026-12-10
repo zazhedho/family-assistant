@@ -117,14 +117,19 @@ func TestParseRFC3339PreservesRequiredAndOptionalInputs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse time: %v", err)
 			}
-			if tt.input == "" {
-				if got != nil {
-					t.Fatalf("expected nil for optional timestamp, got %v", got)
-				}
-			} else if got == nil || got.Format(time.RFC3339) != tt.input {
-				t.Fatalf("timestamp changed: got %v, want %s", got, tt.input)
-			}
+			checkParsedRFC3339(t, got, tt.input)
 		})
+	}
+}
+
+func checkParsedRFC3339(t *testing.T, got *time.Time, input string) {
+	t.Helper()
+	if input == "" {
+		if got != nil {
+			t.Fatalf("expected nil for optional timestamp, got %v", got)
+		}
+	} else if got == nil || got.Format(time.RFC3339) != input {
+		t.Fatalf("timestamp changed: got %v, want %s", got, input)
 	}
 }
 
