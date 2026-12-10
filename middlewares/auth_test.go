@@ -118,7 +118,7 @@ func performMiddlewareRequestWithSetup(handlers []gin.HandlerFunc, setup func(*g
 	return rec
 }
 
-func testToken(t *testing.T, tokenType string, role string) string {
+func testToken(t *testing.T, tokenType, role string) string {
 	t.Helper()
 	t.Setenv("JWT_KEY", "test-secret-must-be-at-least-32-bytes")
 

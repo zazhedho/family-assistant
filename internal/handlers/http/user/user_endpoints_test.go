@@ -77,7 +77,7 @@ func (s *userServiceTestDouble) LogoutUser(ctx context.Context, token string) er
 	s.logoutToken = token
 	return s.err
 }
-func (s *userServiceTestDouble) ImpersonateUser(ctx context.Context, targetUserId string, logId string) (string, error) {
+func (s *userServiceTestDouble) ImpersonateUser(ctx context.Context, targetUserId, logId string) (string, error) {
 	if s.err != nil {
 		return "", s.err
 	}
@@ -222,7 +222,7 @@ type sessionServiceUserHandlerTestDouble struct {
 	rotatedExpiry   time.Time
 }
 
-func (m *sessionServiceUserHandlerTestDouble) CreateSession(ctx context.Context, user *domainuser.Users, accessToken string, refreshToken string, requestMeta domainsession.RequestMeta) (*domainsession.Session, error) {
+func (m *sessionServiceUserHandlerTestDouble) CreateSession(ctx context.Context, user *domainuser.Users, accessToken, refreshToken string, requestMeta domainsession.RequestMeta) (*domainsession.Session, error) {
 	if m.createErr != nil {
 		return nil, m.createErr
 	}
@@ -232,7 +232,7 @@ func (m *sessionServiceUserHandlerTestDouble) CreateSession(ctx context.Context,
 func (m *sessionServiceUserHandlerTestDouble) ValidateSession(ctx context.Context, token string) (*domainsession.Session, error) {
 	return &domainsession.Session{SessionID: "session-1"}, nil
 }
-func (m *sessionServiceUserHandlerTestDouble) GetUserSessions(ctx context.Context, userID string, currentSessionID string) ([]*domainsession.SessionInfo, error) {
+func (m *sessionServiceUserHandlerTestDouble) GetUserSessions(ctx context.Context, userID, currentSessionID string) ([]*domainsession.SessionInfo, error) {
 	return nil, nil
 }
 func (m *sessionServiceUserHandlerTestDouble) DestroySession(ctx context.Context, sessionID string) error {
@@ -251,7 +251,7 @@ func (m *sessionServiceUserHandlerTestDouble) DestroyAllUserSessions(ctx context
 	m.destroyedUserID = userID
 	return nil
 }
-func (m *sessionServiceUserHandlerTestDouble) DestroyOtherSessions(ctx context.Context, userID string, currentSessionID string) error {
+func (m *sessionServiceUserHandlerTestDouble) DestroyOtherSessions(ctx context.Context, userID, currentSessionID string) error {
 	return nil
 }
 func (m *sessionServiceUserHandlerTestDouble) GetSessionByToken(ctx context.Context, token string) (*domainsession.Session, error) {
@@ -266,7 +266,7 @@ func (m *sessionServiceUserHandlerTestDouble) GetSessionByRefreshToken(ctx conte
 func (m *sessionServiceUserHandlerTestDouble) GetSessionBySessionID(ctx context.Context, sessionID string) (*domainsession.Session, error) {
 	return &domainsession.Session{SessionID: sessionID}, nil
 }
-func (m *sessionServiceUserHandlerTestDouble) RotateSessionTokens(ctx context.Context, sessionID string, accessToken string, refreshToken string, expiresAt time.Time) error {
+func (m *sessionServiceUserHandlerTestDouble) RotateSessionTokens(ctx context.Context, sessionID, accessToken, refreshToken string, expiresAt time.Time) error {
 	if m.rotateErr != nil {
 		return m.rotateErr
 	}

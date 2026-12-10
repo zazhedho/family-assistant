@@ -198,7 +198,7 @@ func (r *SessionRepository) DeleteByUserID(ctx context.Context, userID string) e
 	return nil
 }
 
-func (r *SessionRepository) RotateTokens(ctx context.Context, sessionID string, accessToken string, refreshToken string, expiresAt time.Time) error {
+func (r *SessionRepository) RotateTokens(ctx context.Context, sessionID, accessToken, refreshToken string, expiresAt time.Time) error {
 	session, err := r.GetBySessionID(ctx, sessionID)
 	if err != nil {
 		return err

@@ -12,7 +12,7 @@ type StorageProvider interface {
 	UploadFile(ctx context.Context, file multipart.File, fileHeader *multipart.FileHeader, folder string) (FileInfo, error)
 
 	// UploadFileFromBytes uploads file from byte array and returns its storage metadata.
-	UploadFileFromBytes(ctx context.Context, data []byte, filename string, folder string, contentType string) (FileInfo, error)
+	UploadFileFromBytes(ctx context.Context, data []byte, filename, folder, contentType string) (FileInfo, error)
 
 	// DeleteFile deletes a file using its URL
 	DeleteFile(ctx context.Context, fileURL string) error

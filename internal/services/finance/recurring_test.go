@@ -421,7 +421,7 @@ func TestRecurringUpdateConflictsWhenSchedulerAdvancedMeanwhile(t *testing.T) {
 		cur.UpdatedAt = cur.UpdatedAt.Add(time.Minute)
 	}
 	_, err := e.svc.RecurringUpdate(context.Background(), ownerActor(), dto.RecurringUpdateInput{ID: rec.ID, Note: ptr("x")})
-	if r := reasonOf(t, err, "id"); r == "" {
+	if reasonOf(t, err, "id") == "" {
 		t.Fatal("empty reason")
 	}
 	if e.recs.recs[rec.ID].Note != "listrik" {

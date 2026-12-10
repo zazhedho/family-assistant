@@ -664,7 +664,7 @@ func issueHermesLinkCode(t *testing.T, baseURL, token string) string {
 	return code.Code
 }
 
-func requestJSON(t *testing.T, baseURL string, method string, path string, token string, payload any) (int, apiResponse) {
+func requestJSON(t *testing.T, baseURL, method, path, token string, payload any) (int, apiResponse) {
 	t.Helper()
 	var body io.Reader
 	if payload != nil {

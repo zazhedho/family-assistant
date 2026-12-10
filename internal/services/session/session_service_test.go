@@ -47,7 +47,7 @@ func (m *sessionRepoTestDouble) UpdateActivity(ctx context.Context, sessionID st
 	m.activityID = sessionID
 	return nil
 }
-func (m *sessionRepoTestDouble) RotateTokens(ctx context.Context, sessionID string, accessToken string, refreshToken string, expiresAt time.Time) error {
+func (m *sessionRepoTestDouble) RotateTokens(ctx context.Context, sessionID, accessToken, refreshToken string, expiresAt time.Time) error {
 	m.rotatedID = sessionID
 	return nil
 }

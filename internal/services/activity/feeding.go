@@ -32,7 +32,7 @@ func checkFeedingTimeShift(current *domainactivity.Activity, fields domainactivi
 	if kind != "feeding" || fields.OccurredAt == nil {
 		return nil
 	}
-	if shift := fields.OccurredAt.Sub(current.OccurredAt).Abs(); shift > maxFeedingTimeShift {
+	if fields.OccurredAt.Sub(current.OccurredAt).Abs() > maxFeedingTimeShift {
 		return &serviceauthorization.ValidationError{Field: "occurred_at", Reason: "a feeding's time can move by at most 12 hours; a later time is a different feeding, so create a new one instead"}
 	}
 	return nil

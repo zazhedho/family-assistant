@@ -43,7 +43,7 @@ func (s *resolverStub) Resolve(_ context.Context, profileID, channel string) (do
 	return s.actor, s.err
 }
 
-func (s *resolverStub) ResolveExternal(ctx context.Context, _ string, profileID, channel string) (domainidentity.ActorContext, error) {
+func (s *resolverStub) ResolveExternal(ctx context.Context, _, profileID, channel string) (domainidentity.ActorContext, error) {
 	return s.Resolve(ctx, profileID, channel)
 }
 

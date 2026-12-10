@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	// registers the postgres database driver for migrate
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
+	// registers the file:// migration source for migrate
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/joho/godotenv"
 )

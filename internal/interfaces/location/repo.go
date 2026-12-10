@@ -1,7 +1,9 @@
 package interfacelocation
 
-import "context"
-import domainlocation "family-assistant/internal/domain/location"
+import (
+	"context"
+	domainlocation "family-assistant/internal/domain/location"
+)
 
 type RepoLocationInterface interface {
 	ListProvinces(ctx context.Context) ([]domainlocation.Province, error)

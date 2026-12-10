@@ -80,7 +80,7 @@ func recent(feedings []Activity) []FeedingCandidate {
 	return out
 }
 
-func pick(matches []Activity, feedings []Activity) (*Activity, error) {
+func pick(matches, feedings []Activity) (*Activity, error) {
 	switch len(matches) {
 	case 0:
 		return nil, &FeedingTargetError{Reason: "none", Candidates: recent(feedings)}

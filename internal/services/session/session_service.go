@@ -22,7 +22,7 @@ func NewSessionService(sessionRepo interfacesession.RepoSessionInterface) *Servi
 	}
 }
 
-func (s *ServiceSession) CreateSession(ctx context.Context, user *domainuser.Users, accessToken string, refreshToken string, requestMeta domainsession.RequestMeta) (*domainsession.Session, error) {
+func (s *ServiceSession) CreateSession(ctx context.Context, user *domainuser.Users, accessToken, refreshToken string, requestMeta domainsession.RequestMeta) (*domainsession.Session, error) {
 	sessionID := uuid.New().String()
 
 	refreshExpHours := utils.GetEnv("REFRESH_TOKEN_EXP_HOURS", 168)
@@ -77,7 +77,7 @@ func (s *ServiceSession) ValidateSession(ctx context.Context, token string) (*do
 	return session, nil
 }
 
-func (s *ServiceSession) GetUserSessions(ctx context.Context, userID string, currentSessionID string) ([]*domainsession.SessionInfo, error) {
+func (s *ServiceSession) GetUserSessions(ctx context.Context, userID, currentSessionID string) ([]*domainsession.SessionInfo, error) {
 	sessions, err := s.SessionRepo.GetByUserID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -123,7 +123,7 @@ func (s *ServiceSession) GetSessionBySessionID(ctx context.Context, sessionID st
 	return s.SessionRepo.GetBySessionID(ctx, sessionID)
 }
 
-func (s *ServiceSession) RotateSessionTokens(ctx context.Context, sessionID string, accessToken string, refreshToken string, expiresAt time.Time) error {
+func (s *ServiceSession) RotateSessionTokens(ctx context.Context, sessionID, accessToken, refreshToken string, expiresAt time.Time) error {
 	return s.SessionRepo.RotateTokens(ctx, sessionID, accessToken, refreshToken, expiresAt)
 }
 
@@ -131,7 +131,7 @@ func (s *ServiceSession) DestroyAllUserSessions(ctx context.Context, userID stri
 	return s.SessionRepo.DeleteByUserID(ctx, userID)
 }
 
-func (s *ServiceSession) DestroyOtherSessions(ctx context.Context, userID string, currentSessionID string) error {
+func (s *ServiceSession) DestroyOtherSessions(ctx context.Context, userID, currentSessionID string) error {
 	sessions, err := s.SessionRepo.GetByUserID(ctx, userID)
 	if err != nil {
 		return err

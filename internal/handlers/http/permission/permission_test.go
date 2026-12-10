@@ -92,8 +92,7 @@ func (m *auditServicePermissionTestDouble) GetByID(ctx context.Context, id strin
 }
 
 func performPermissionRequest(
-	method string,
-	path string,
+	method, path string,
 	body any,
 	handler gin.HandlerFunc,
 	scope authscope.Scope,
