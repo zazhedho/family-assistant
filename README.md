@@ -160,7 +160,7 @@ The image is `ghcr.io/zazhedho/family-assistant:latest` and contains the migrati
 cd /opt/apps/family-assistant
 docker compose pull backend
 docker compose up -d backend
-curl -f http://127.0.0.1:8086/healthcheck
+curl -f http://127.0.0.1:8086/healthcheck  # vps-amd64 port; use 8080 on oci-arm64
 ```
 
 With `RUN_MIGRATION=true`, fresh databases migrate on first container start. Check the container logs if startup or migrations fail.
@@ -311,7 +311,7 @@ Copy `.env.example` to `.env` and adjust the values.
 
 | Name | Required | Meaning |
 | --- | --- | --- |
-| `LOCATION_SERVICE_BASE_URL` | no | Shared Location Service used for sync/import (default `https://location-service-y7si.onrender.com`). |
+| `LOCATION_SERVICE_BASE_URL` | no | Shared Location Service used for sync/import (default `https://location-service-y7si.onrender.com`; `.env.example` sets `https://location-service.com`). |
 | `LOCATION_SERVICE_TIMEOUT_SECONDS` | no | Request timeout (default `20`). |
 
 **Media and storage**
@@ -319,7 +319,7 @@ Copy `.env.example` to `.env` and adjust the values.
 | Name | Required | Meaning |
 | --- | --- | --- |
 | `MEDIA_ENABLED` | no | `true` registers media routes. Storage stays optional while disabled. Enabling media needs valid MinIO or Cloudflare R2 credentials and an explicit `STORAGE_BASE_URL`. |
-| `MEDIA_MAX_FILE_SIZE_MB` | no | Maximum file size (code default `5`; an explicit env value overrides it). |
+| `MEDIA_MAX_FILE_SIZE_MB` | no | Maximum file size (code default `5`; `.env.example` sets `10`; an explicit env value overrides the default). |
 | `MEDIA_ALLOWED_CONTENT_TYPES` | no | Accepted MIME types after server-side byte sniffing. Client extensions and `Content-Type` headers are not trusted. |
 | `MEDIA_UPLOAD_RATE_LIMIT`, `MEDIA_UPLOAD_RATE_WINDOW_SECONDS` | no | Upload rate limit. Uses Redis when available; without Redis it degrades safely to no distributed rate limit. |
 
@@ -368,7 +368,7 @@ Set `REMINDER_SCHEDULER_ENABLED=true` and point `REMINDER_WHATSAPP_BRIDGE_URL` a
 | Scheduler variable | Default | Meaning |
 | --- | --- | --- |
 | `REMINDER_SCHEDULER_ENABLED` | `false` | Start the reminder delivery worker. |
-| `REMINDER_WHATSAPP_BRIDGE_URL` | unset; required when enabled | Relay URL. |
+| `REMINDER_WHATSAPP_BRIDGE_URL` | unset in code; required when enabled; `.env.example` sets `http://127.0.0.1:8765` | Relay URL. |
 | `REMINDER_WHATSAPP_BRIDGE_TOKEN` | unset | Shared relay secret. |
 | `REMINDER_SCHEDULER_INTERVAL` | `2m` | Poll interval. |
 | `REMINDER_SCHEDULER_BATCH_SIZE` | `50` | Batch size. |
@@ -464,9 +464,9 @@ The endpoint is `http://127.0.0.1:8081/mcp` by default. Hermes adds its MCP serv
 
 | Catalog | Tools |
 | --- | --- |
-| Base (`SCHEDULED_MESSAGES_ENABLED=false`) | 29 |
-| Plus [scheduled messages](#scheduled-messages) | +6 = 35 |
-| Plus [finance](#finance) `finance_*` tools | +19 = 54 in production (29 + 6 + 19) |
+| Base (`SCHEDULED_MESSAGES_ENABLED=false`, finance tables absent) | 29 |
+| Plus [scheduled messages](#scheduled-messages) (`SCHEDULED_MESSAGES_ENABLED=true`) | +6 = 35 |
+| Plus [finance](#finance) `finance_*` tools (registered only when migration 13 is applied) | +19: 48 with scheduled messages off, 54 with them on (29 + 6 + 19) |
 
 <details>
 <summary>The 29 base MCP tools and what each one does</summary>
@@ -604,7 +604,7 @@ Mutation permissions are enforced against the selected Space membership.
 | `space_member` | Update or remove activities it created. Create reminders, and complete reminders assigned to it or created by it. Cannot update or delete reminders. |
 | `space_viewer` | Read-only. |
 
-Owners and admins can manage shared Space membership and invitations; members can only update or remove reminders and activities they created. Viewers are read-only.
+Owners and admins can manage shared Space membership and invitations; members can only update or remove activities they created and cannot update or delete reminders. Viewers are read-only.
 
 Space archive, member removal, invitation revoke, identity revoke, and reminder or activity deletion use lifecycle-safe soft-delete/revoke state changes. Historical audit records stay available, while normal list tools hide removed rows.
 
@@ -729,7 +729,7 @@ COMMIT;
 
 ## Scheduled messages
 
-`SCHEDULED_MESSAGES_ENABLED` defaults to `false`. While disabled, the scheduled-message worker and the six tools below are absent; the 29 base tools (including `space_channel_bind`) and the reminder lane are unaffected. Apply migration 12 before enabling the feature. Fixed messages do not need an AI generator; AI-generated content does.
+`SCHEDULED_MESSAGES_ENABLED` defaults to `false`. While disabled, the scheduled-message worker and the six tools below are absent; the 29 base tools (including `space_channel_bind`), the 19 `finance_*` tools when migration 13 is applied, and the reminder lane are unaffected. Apply migration 12 before enabling the feature. Fixed messages do not need an AI generator; AI-generated content does.
 
 | Tool | Purpose |
 | --- | --- |
@@ -783,7 +783,7 @@ This flow uses the VPS gateway with `gateway.multiplex_profiles: true`. Its shar
    chmod 700 /root/.hermes/profiles/scheduled-messages
    ```
 
-   Merge these settings into the new profile's `config.yaml`. Configure a model available to your provider; the OCI VPS uses `openai-codex` with `gpt-6.1-sol`:
+   Merge these settings into the new profile's `config.yaml`. Configure a model available to your provider; the scheduled-messages generator profile on the OCI VPS uses `openai-codex` with `gpt-6.1-sol` (the default profile uses `gpt-6-luna`):
 
    ```yaml
    model:
@@ -827,7 +827,7 @@ This flow uses the VPS gateway with `gateway.multiplex_profiles: true`. Its shar
 
    Restrict both files to mode `600`. Named profiles use the shared listener; their own host/port settings do not create another listener. Only the generator key is shared with the backend. Keep the listener key separate from the generator key, `MCP_SERVER_KEY`, and the identity HMAC secret.
 
-3. Add this location inside the existing host-only Nginx server that fronts the WhatsApp bridge (for example `172.17.0.1:2000`; see the Hermes bridge proxy in [step 3 of the fresh VPS setup](#fresh-vps-docker-image-and-hermes)), before its `location /`. Without it, the bridge answers `/p/scheduled-messages/...` with `404 Cannot POST` and every AI schedule fails generation:
+3. Add this location inside the existing host-only Nginx server that fronts the WhatsApp bridge (on `oci-arm64`, `172.17.0.1:2000`; on `vps-amd64`, `172.24.0.1:3011`; see the Hermes bridge proxy in [step 3 of the fresh VPS setup](#fresh-vps-docker-image-and-hermes)), before its `location /`. Without it, the bridge answers `/p/scheduled-messages/...` with `404 Cannot POST` and every AI schedule fails generation:
 
    ```nginx
    location /p/scheduled-messages/ {
@@ -876,7 +876,7 @@ This flow uses the VPS gateway with `gateway.multiplex_profiles: true`. Its shar
 
    Both API checks must return `true`: **enabled** toolsets must expose zero concrete tools. Disabled catalog entries can still list their registered tools. Confirm no MCP servers, active plugins, private skills, or memory stores were configured. The essential public builtin can appear in the skill inventory. Some Hermes versions return `500` from `/v1/skills`; that failure does not verify skill isolation, so also inspect the profile inventory and configuration above. A listener key used on the named route, or a generator key used on `/v1/...`, must return `401`. Repeat the capability checks after a Hermes or profile update.
 
-5. In `/opt/apps/family-assistant/.env`, configure the same generator profile key:
+5. In `/opt/apps/family-assistant/.env`, configure the same generator profile key. The bridge proxy port `2000` below is the `oci-arm64` value; on `vps-amd64` use the `3011` proxy instead:
 
    ```dotenv
    SCHEDULED_MESSAGES_ENABLED=false
@@ -913,11 +913,11 @@ This flow uses the VPS gateway with `gateway.multiplex_profiles: true`. Its shar
    set -euo pipefail
    cd /opt/apps/family-assistant
    docker compose up -d backend
-   curl -f http://127.0.0.1:8086/healthcheck
+   curl -f http://127.0.0.1:8086/healthcheck  # vps-amd64 port; use 8080 on oci-arm64
    hermes mcp test family_assistant
    ```
 
-   Verify the MCP catalog now has all 35 tools and the scheduled-message worker started. Use your configured MCP server name if it differs from `family_assistant`. The Hermes connection test must succeed: raw `tools/list` returning 35 entries does not prove the client accepts their schemas. If discovery fails, disable the lane and restore the 29-tool catalog before investigating the reported error. Restart or reconnect Hermes if it cached the earlier 29-tool catalog, then repeat the connection test. To disable the lane, set the flag back to `false` and recreate the backend; keep migration 12 and its history tables.
+   Verify the MCP catalog now has all 35 tools (54 when migration 13 is also applied, which adds the 19 `finance_*` tools) and the scheduled-message worker started. Use your configured MCP server name if it differs from `family_assistant`. The Hermes connection test must succeed: raw `tools/list` returning 35 entries (54 with finance) does not prove the client accepts their schemas. If discovery fails, disable the lane and restore the base catalog (29 tools, 48 with finance) before investigating the reported error. Restart or reconnect Hermes if it cached the earlier base catalog, then repeat the connection test. To disable the lane, set the flag back to `false` and recreate the backend; keep migration 12 and its history tables.
 
 The API server keys, the default profile's `api_server: []` toolset entry, and the Nginx location live on the host and are never created or copied by a deployment. When moving to a new server, repeat steps 1–5 and their verification before enabling AI schedules.
 
@@ -964,7 +964,7 @@ From the intended WhatsApp group, an authorized Space owner/admin first calls `s
 
 ## Production deployment
 
-Each VPS needs Docker Compose, Nginx, Hermes, access to PostgreSQL (Neon is supported), and optionally Redis. The application repository does not need to be cloned on the VPS.
+Each VPS needs Docker Compose, Nginx, Hermes, and PostgreSQL, and optionally Redis. PostgreSQL is either the host's own server (as on `oci-arm64`) or a managed one such as Neon with TLS. The application repository does not need to be cloned on the VPS.
 
 - GitHub Actions builds `ghcr.io/<owner>/family-assistant:latest` from changes on `main`, then deploys the target's Compose file (`docker-compose.yml` on `vps-amd64`; `compose.yaml` on `oci-arm64`).
 - Set the GitHub Actions `Production` secrets `VPS_HOST`, `VPS_USER`, and `VPS_SSH_KEY` for the legacy `vps-amd64` target, and `OCI_VPS_HOST`, `OCI_VPS_USER`, and `OCI_VPS_SSH_KEY` for `oci-arm64`.
@@ -987,7 +987,7 @@ Follow steps 1–8 in order. Commands run on the VPS as the service administrato
 - Make sure the backend image has been published. For a private GHCR package, run `docker login ghcr.io -u <github-user>` on the VPS and enter a token with package-read permission at the password prompt, never in a committed file.
 - Generate separate values for `JWT_KEY`, `MCP_SERVER_KEY`, and `MCP_IDENTITY_SECRET` (for example, run `openssl rand -hex 32` separately for each). The MCP bearer key and identity HMAC secret must not be the same.
 
-**1. Compose file.** Create `/opt/apps/family-assistant/docker-compose.yml`. This is the image-only layout; replace the Docker gateway address if the server uses a different network:
+**1. Compose file.** This step and its example use the legacy `vps-amd64` layout: create `/opt/apps/family-assistant/docker-compose.yml`, which publishes ports `8086` and `8087`. On `oci-arm64` the deploy workflow installs the repository's `compose.yaml` instead (ports `8080` and `1000`, `host.docker.internal` mapped to `host-gateway`). This is the image-only layout; replace the Docker gateway address if the server uses a different network:
 
 ```yaml
 services:
@@ -1021,6 +1021,7 @@ MCP_ADDR=0.0.0.0:8081
 MCP_SERVER_KEY=<random bearer key>
 MCP_IDENTITY_SECRET=<different random HMAC secret>
 REMINDER_SCHEDULER_ENABLED=true
+# Relay URL as used on oci-arm64 (relay port 2001)
 REMINDER_WHATSAPP_BRIDGE_URL=http://host.docker.internal:2001
 REMINDER_WHATSAPP_BRIDGE_TOKEN=<relay-secret>
 REMINDER_SCHEDULER_INTERVAL=2m
@@ -1028,7 +1029,7 @@ REMINDER_SCHEDULER_INTERVAL=2m
 
 Set Redis variables only when Redis is available. Keep `MCP_SERVER_KEY`, `MCP_IDENTITY_SECRET`, `JWT_KEY`, and database credentials out of Git. Fresh databases migrate on first container start; no manual SQL patch is needed.
 
-The relay URL is target-specific. On `oci-arm64`, use `http://host.docker.internal:2001` with the authenticated [Hermes WhatsApp relay](#hermes-whatsapp-relay). Keep each VPS's database, Redis, and other environment values in that VPS's own `.env`; deployment checks for the file but never copies or rewrites it.
+The relay URL is target-specific. On `oci-arm64` (the example above), use `http://host.docker.internal:2001` with the authenticated [Hermes WhatsApp relay](#hermes-whatsapp-relay). Keep each VPS's database, Redis, and other environment values in that VPS's own `.env`; deployment checks for the file but never copies or rewrites it.
 
 **OCI host database.** On the OCI host, Family Assistant uses the host's PostgreSQL through `host.docker.internal:5432`, with a dedicated database and login role:
 
@@ -1055,7 +1056,7 @@ hermes setup
 hermes model
 ```
 
-In the model picker, select **ChatGPT or Codex Subscription** for the `openai-codex` provider. Open its device-login URL in your own browser, enter the displayed code, and authorize your account. No browser or Codex CLI installation on the VPS is needed. Select a tool-capable model from your account's live catalog. The current VPS uses `gpt-6-luna`; availability depends on the account and provider, so do not force an unavailable model ID. For another provider, configure its credentials through the picker. See [Hermes provider setup](https://hermes-agent.nousresearch.com/docs/integrations/providers).
+In the model picker, select **ChatGPT or Codex Subscription** for the `openai-codex` provider. Open its device-login URL in your own browser, enter the displayed code, and authorize your account. No browser or Codex CLI installation on the VPS is needed. Select a tool-capable model from your account's live catalog. The default (WhatsApp) profile on the current VPS uses `gpt-6-luna`; availability depends on the account and provider, so do not force an unavailable model ID. For another provider, configure its credentials through the picker. See [Hermes provider setup](https://hermes-agent.nousresearch.com/docs/integrations/providers).
 
 Verify the selection and start one CLI conversation before adding WhatsApp:
 
@@ -1071,9 +1072,10 @@ If web or browser tools are needed, configure their providers with `hermes setup
 
 Pair a **dedicated bot number** using `hermes whatsapp`: scan the QR from that number's WhatsApp Linked Devices screen. Only the default profile owns this session. Do not start a second gateway for the same bot number. Install and start the background gateway only after step 7.
 
-On the legacy `vps-amd64` target, the WhatsApp bridge listens on host loopback port `3010`, and the backend container reaches it through a host-only Nginx proxy on `3011`. Create the Compose network with `docker compose create backend`, then find its gateway with `docker network inspect family-assistant_default`. Use that address in both `extra_hosts` above and the Nginx `listen` directive. Save this server block as `/etc/nginx/conf.d/family-assistant-hermes-bridge.conf`:
+**Legacy `vps-amd64` target:** the WhatsApp bridge listens on host loopback port `3010`, and the backend container reaches it through a host-only Nginx proxy on `3011`. Create the Compose network with `docker compose create backend`, then find its gateway with `docker network inspect family-assistant_default`. Use that address in both `extra_hosts` above and the Nginx `listen` directive. Save this server block as `/etc/nginx/conf.d/family-assistant-hermes-bridge.conf`:
 
 ```nginx
+# vps-amd64 only
 server {
     listen 172.24.0.1:3011;
     server_name _;
@@ -1092,13 +1094,14 @@ server {
 }
 ```
 
-Keep `3011` bound to the Docker gateway, and keep `3010`, `8086`, and `8087` off public interfaces. Test Nginx with `nginx -t`, then reload it with `systemctl reload nginx`.
+On `vps-amd64`, keep `3011` bound to the Docker gateway, and keep `3010`, `8086`, and `8087` off public interfaces. Test Nginx with `nginx -t`, then reload it with `systemctl reload nginx`.
 
-The OCI Compose target maps `host.docker.internal` to Docker's `host-gateway` address (`172.17.0.1` on this VPS). Nginx listens on `172.17.0.1:2000` and forwards to `127.0.0.1:2000`. This keeps the bridge reachable through the Docker host gateway without exposing Hermes publicly. Configure this Nginx site once on OCI; deployments leave the host Nginx configuration untouched:
+**`oci-arm64` target:** the OCI Compose file maps `host.docker.internal` to Docker's `host-gateway` address (`172.17.0.1` on this VPS). Nginx listens on `172.17.0.1:2000` and forwards to `127.0.0.1:2000`. This keeps the bridge reachable through the Docker host gateway without exposing Hermes publicly. Configure this Nginx site once on OCI; deployments leave the host Nginx configuration untouched:
 
 ```sh
 sudo install -d -m 0755 /etc/nginx/sites-available /etc/nginx/sites-enabled
 sudo tee /etc/nginx/sites-available/family-assistant-hermes-bridge.conf >/dev/null <<'NGINX'
+# oci-arm64 only
 server {
     listen 172.17.0.1:2000;
     server_name _;
@@ -1120,13 +1123,13 @@ sudo ln -sfn /etc/nginx/sites-available/family-assistant-hermes-bridge.conf /etc
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Allow only the Family Assistant Docker subnet through UFW:
+On `oci-arm64`, allow only the Family Assistant Docker subnet through UFW:
 
 ```sh
 sudo ufw allow from 172.19.0.0/16 to 172.17.0.1 port 2000 proto tcp comment 'Family Assistant Hermes bridge'
 ```
 
-Do not open port `2000` to public interfaces. The bridge requires authentication; verify delivery through the relay rather than relying on an unauthenticated bridge health request.
+On `oci-arm64`, do not open port `2000` to public interfaces. The bridge requires authentication; verify delivery through the relay rather than relying on an unauthenticated bridge health request.
 
 **4. Start the backend before activating the identity plugin:**
 
@@ -1134,7 +1137,7 @@ Do not open port `2000` to public interfaces. The bridge requires authentication
 cd /opt/apps/family-assistant
 docker compose pull backend
 docker compose up -d backend
-curl -f http://127.0.0.1:8086/healthcheck
+curl -f http://127.0.0.1:8086/healthcheck  # vps-amd64 port; use 8080 on oci-arm64
 ```
 
 Check container logs if startup or migrations fail. A fresh database uses the migrations shipped in the image. Hermes is not started yet, so reminder delivery is tested only after step 8.
@@ -1168,7 +1171,7 @@ timezone: Asia/Jakarta
 
 mcp_servers:
   family_assistant:
-    url: http://127.0.0.1:8087/mcp
+    url: http://127.0.0.1:8087/mcp  # vps-amd64 port; use 1000 on oci-arm64
     connect_timeout: 15.0
     headers:
       Authorization: Bearer ${MCP_FAMILY_ASSISTANT_API_KEY}
@@ -1184,7 +1187,7 @@ platform_toolsets:
 platforms:
   whatsapp:
     extra:
-      bridge_port: 3010
+      bridge_port: 3010  # vps-amd64 bridge port; use 2000 on oci-arm64
       allow_admin_from: ['<admin-number>@s.whatsapp.net', '<admin-number>']
       group_allow_admin_from: ['<admin-number>@s.whatsapp.net', '<admin-number>']
       user_allowed_commands: []
@@ -1344,7 +1347,7 @@ A group, including the admin's group messages, stays on `default`. Never add a g
 **8. Start the gateway and verify the complete flow:**
 
 ```sh
-curl -f http://127.0.0.1:8086/healthcheck
+curl -f http://127.0.0.1:8086/healthcheck  # vps-amd64 port; use 8080 on oci-arm64
 hermes gateway install
 hermes gateway restart
 hermes gateway status
@@ -1388,7 +1391,7 @@ When plugin files change, complete every step below using the same release check
    cd /opt/apps/family-assistant
    docker compose pull backend
    docker compose up -d backend
-   curl -f http://127.0.0.1:8086/healthcheck
+   curl -f http://127.0.0.1:8086/healthcheck  # vps-amd64 port; use 8080 on oci-arm64
    ```
 
 2. **Deployment workstation: update the plugin files.** Run from the repository root; replace `<server>` with the VPS address. Copy only these files, not the repository, `.env`, or WhatsApp sessions.
@@ -1479,7 +1482,7 @@ This change adds no migrations, changes the plugin files, and requires a per-use
    WHERE config_key = 'auth.public_registration_enabled' AND deleted_at IS NULL;
    ```
 
-   Keep the HTTP API bound to localhost (do not expose port 8086 publicly).
+   Keep the HTTP API bound to localhost (do not expose port 8086 on `vps-amd64` or 8080 on `oci-arm64` publicly).
 
 Rollback is a normal image rollback; backfilled `phone_verified_at` values are harmless to older code.
 
