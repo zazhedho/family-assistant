@@ -19,6 +19,7 @@ on:
 concurrency:
   group: family-assistant-deploy-${{ github.event.inputs.target || vars.DEPLOY_TARGET || 'oci-arm64' }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   actions: read
@@ -29,7 +30,9 @@ jobs:
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main') ||
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.event == 'push') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     environment: Production
@@ -53,9 +56,10 @@ jobs:
           echo "sha=${build_sha}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout deployment config
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
 
       - name: Deploy exact image
         env:
@@ -198,6 +202,20 @@ jobs:
             echo "Family Assistant container is not using the requested image."
             exit 1
           fi
+
+          ready=false
+          for _attempt in {1..30}; do
+            if curl --noproxy '*' -fsS --max-time 5 -o /dev/null http://127.0.0.1:8080/healthcheck; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then
+            echo "Family Assistant loopback readiness check failed."
+            exit 1
+          fi
+          echo "Family Assistant loopback readiness check passed."
 
           # Every deploy pulls a SHA-tagged image, so old ones pile up on the host. Keep the
           # running image and the newest other one (a rollback copy) and untag the rest of
