@@ -2,7 +2,7 @@
 
 # Stage 1: Build the Go application on the build host's native platform and
 # cross-compile for the target platform (no QEMU emulation of the compiler)
-FROM --platform=$BUILDPLATFORM golang:latest AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o main .
 
 # Stage 2: Create the final image
-FROM alpine:latest
+FROM alpine:3.24
 
 WORKDIR /root/
 
@@ -40,6 +40,10 @@ RUN chmod +x ./entrypoint.sh
 
 # Expose port 8080 to the outside world
 EXPOSE 8080
+
+# Liveness only: /healthcheck does not touch the database; busybox provides wget.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
+    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/healthcheck" || exit 1
 
 # Optional migration can be toggled via RUN_MIGRATION=true
 ENTRYPOINT ["./entrypoint.sh"]

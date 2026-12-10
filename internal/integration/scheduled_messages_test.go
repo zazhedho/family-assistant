@@ -592,7 +592,8 @@ func assertGroupCreatorCannotCancel(t *testing.T, ctx context.Context, testConte
 
 func assertOccurrenceUpdateReusesRows(t *testing.T, ctx context.Context, db *gorm.DB, repository *scheduledmessagerepo.Repository, service interfacescheduledmessage.Service, creator domainidentity.ActorContext, fixture scheduledMessageFixture) {
 	t.Helper()
-	startAt := time.Now().UTC().Add(2 * time.Hour)
+	// Postgres keeps microseconds; a nanosecond clock (Linux) would never compare equal to the stored value.
+	startAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
 	schedule := createScheduledMessage(t, ctx, service, creator, dto.ScheduledMessageCreateInput{
 		Space: fixture.sharedSpaceID, Target: domainscheduledmessage.TargetDM, RecipientMemberID: stringPointer(fixture.sharedMemberIDs["Mommy"]),
 		ContentMode: domainscheduledmessage.ContentModeFixed, Content: "original occurrence content", Recurrence: domainscheduledmessage.RecurrenceOnce,
@@ -679,7 +680,7 @@ func assertOccurrenceUpdateReusesRows(t *testing.T, ctx context.Context, db *gor
 	if err := db.Where("scheduled_message_id = ?", sentSchedule.ID).First(&sent).Error; err != nil {
 		t.Fatalf("read occurrence for SENT immutability check: %v", err)
 	}
-	sentAt := time.Now().UTC()
+	sentAt := time.Now().UTC().Truncate(time.Microsecond)
 	if err := db.Model(&domainscheduledmessage.Delivery{}).Where("id = ?", sent.ID).Updates(map[string]any{
 		"status":  domainscheduledmessage.DeliveryStatusSent,
 		"sent_at": sentAt,
