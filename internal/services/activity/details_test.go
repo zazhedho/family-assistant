@@ -668,7 +668,7 @@ func TestReportFeedingLeftoverAuditsOnlyValidFeedingID(t *testing.T) {
 func TestUpdateFeedingRegeneratesOnlyGeneratedNotes(t *testing.T) {
 	at := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	legacy := func() *domainactivity.Activity {
-		return &domainactivity.Activity{ID: "activity-1", SpaceID: testSpace, CreatedByMemberID: "member-1", Kind: "feeding",
+		return &domainactivity.Activity{ID: "activity-1", SpaceID: testSpace, CreatedByMemberID: "member-1", Kind: "feeding", OccurredAt: at,
 			Note: "Feeding Baby Zeia — volume 60 ml, sisa 20", Details: domainactivity.Details{}}
 	}
 	update := func(t *testing.T, found *domainactivity.Activity, input dto.ActivityUpdateInput) (*domainactivity.Activity, *activityRepositoryStub) {

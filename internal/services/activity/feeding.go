@@ -19,7 +19,24 @@ import (
 // maxFeedingReportAge is how far before the message a named feeding time may be.
 const maxFeedingReportAge = 48 * time.Hour
 
+// maxFeedingTimeShift: a larger move means the reply is about a different feeding.
+const maxFeedingTimeShift = 12 * time.Hour
+
 func init() { registerKindHooks("feeding", feedingCreate, feedingUpdate) }
+
+func checkFeedingTimeShift(current *domainactivity.Activity, fields domainactivity.UpdateFields) error {
+	kind := current.Kind
+	if fields.Kind != nil {
+		kind = *fields.Kind
+	}
+	if kind != "feeding" || fields.OccurredAt == nil {
+		return nil
+	}
+	if shift := fields.OccurredAt.Sub(current.OccurredAt).Abs(); shift > maxFeedingTimeShift {
+		return &serviceauthorization.ValidationError{Field: "occurred_at", Reason: "a feeding's time can move by at most 12 hours; a later time is a different feeding, so create a new one instead"}
+	}
+	return nil
+}
 
 // feedingCreate: a feeding with volume_ml gets a generated note; its
 // leftover_ml/outcome/expired_ml go through the feeding report rules and are

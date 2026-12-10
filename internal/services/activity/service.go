@@ -190,6 +190,9 @@ func (s *service) Update(ctx context.Context, actor domainidentity.ActorContext,
 		if err != nil {
 			return fields, err
 		}
+		if err = checkFeedingTimeShift(current, fields); err != nil {
+			return fields, err
+		}
 		err = prepareDetailsUpdate(current, &fields)
 		return fields, err
 	}
