@@ -19,6 +19,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const msgRevokeExternalIdentity = "Failed to revoke external identity"
+
 var (
 	ErrInvalidIdentityProvider = errors.New("invalid identity provider")
 	ErrInvalidExternalIdentity = errors.New("invalid external identity")
@@ -107,7 +109,7 @@ func (s *service) Issue(ctx context.Context, userID, provider string) (string, e
 	if err := s.repository.CreateLinkToken(ctx, token); err != nil {
 		return s.issueFailure(ctx, provider, userID, err, rawCode, token.TokenHash)
 	}
-	s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionCreate, "identity_link_token", token.ID, userID, provider, domainaudit.StatusSuccess, "Issued identity link code", "", "http", rawCode, token.TokenHash))
+	s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionCreate, resource: "identity_link_token", resourceID: token.ID, subjectUserID: userID, provider: provider, status: domainaudit.StatusSuccess, message: "Issued identity link code", failure: "", defaultSource: "http", secrets: []string{rawCode, token.TokenHash}}))
 	return rawCode, nil
 }
 
@@ -141,7 +143,7 @@ func (s *service) Link(ctx context.Context, rawCode, provider, externalID string
 	if identity == nil || strings.TrimSpace(identity.ID) == "" || strings.TrimSpace(identity.UserID) == "" {
 		return s.linkFailure(ctx, provider, "", domainidentity.ErrInvalidLinkToken, secrets...)
 	}
-	s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionCreate, "external_identity", identity.ID, identity.UserID, provider, domainaudit.StatusSuccess, "Linked external identity", "", "mcp", secrets...))
+	s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionCreate, resource: "external_identity", resourceID: identity.ID, subjectUserID: identity.UserID, provider: provider, status: domainaudit.StatusSuccess, message: "Linked external identity", failure: "", defaultSource: "mcp", secrets: secrets}))
 	return identity, nil
 }
 
@@ -151,12 +153,12 @@ func (s *service) Revoke(ctx context.Context, userID, provider, externalID strin
 	externalID = strings.TrimSpace(externalID)
 	if userID == "" || provider == "" || externalID == "" {
 		err := domainidentity.ErrIdentityNotFound
-		s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionDelete, "external_identity", "", userID, provider, domainaudit.StatusFailed, "Failed to revoke external identity", FailureCategory(err), "http"))
+		s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionDelete, resource: "external_identity", resourceID: "", subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: msgRevokeExternalIdentity, failure: FailureCategory(err), defaultSource: "http"}))
 		return err
 	}
 	if s.repository == nil {
 		err := errors.New("identity repository is not configured")
-		s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionDelete, "external_identity", "", userID, provider, domainaudit.StatusFailed, "Failed to revoke external identity", FailureCategory(err), "http"))
+		s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionDelete, resource: "external_identity", resourceID: "", subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: msgRevokeExternalIdentity, failure: FailureCategory(err), defaultSource: "http"}))
 		return err
 	}
 	identity, err := s.repository.FindActive(ctx, provider, externalID)
@@ -164,19 +166,19 @@ func (s *service) Revoke(ctx context.Context, userID, provider, externalID strin
 		err = domainidentity.ErrIdentityNotFound
 	}
 	if err != nil {
-		s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionDelete, "external_identity", "", userID, provider, domainaudit.StatusFailed, "Failed to revoke external identity", FailureCategory(err), "http"))
+		s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionDelete, resource: "external_identity", resourceID: "", subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: msgRevokeExternalIdentity, failure: FailureCategory(err), defaultSource: "http"}))
 		return err
 	}
 	if identity == nil || identity.Status != domainidentity.StatusActive || strings.TrimSpace(identity.UserID) != userID {
 		err = domainidentity.ErrIdentityNotFound
-		s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionDelete, "external_identity", "", userID, provider, domainaudit.StatusFailed, "Failed to revoke external identity", FailureCategory(err), "http"))
+		s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionDelete, resource: "external_identity", resourceID: "", subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: msgRevokeExternalIdentity, failure: FailureCategory(err), defaultSource: "http"}))
 		return err
 	}
 	if err = s.repository.Revoke(ctx, userID, provider, externalID); err != nil {
-		s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionDelete, "external_identity", identity.ID, userID, provider, domainaudit.StatusFailed, "Failed to revoke external identity", FailureCategory(err), "http"))
+		s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionDelete, resource: "external_identity", resourceID: identity.ID, subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: msgRevokeExternalIdentity, failure: FailureCategory(err), defaultSource: "http"}))
 		return err
 	}
-	s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionDelete, "external_identity", identity.ID, userID, provider, domainaudit.StatusSuccess, "Revoked external identity", "", "http"))
+	s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionDelete, resource: "external_identity", resourceID: identity.ID, subjectUserID: userID, provider: provider, status: domainaudit.StatusSuccess, message: "Revoked external identity", failure: "", defaultSource: "http"}))
 	return nil
 }
 
@@ -189,16 +191,22 @@ func newLinkCode() (string, error) {
 }
 
 func (s *service) issueFailure(ctx context.Context, provider, userID string, err error, secrets ...string) (string, error) {
-	s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionCreate, "identity_link_token", "", userID, provider, domainaudit.StatusFailed, "Failed to issue identity link code", FailureCategory(err), "http", secrets...))
+	s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionCreate, resource: "identity_link_token", resourceID: "", subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: "Failed to issue identity link code", failure: FailureCategory(err), defaultSource: "http", secrets: secrets}))
 	return "", err
 }
 
 func (s *service) linkFailure(ctx context.Context, provider, userID string, err error, secrets ...string) (*domainidentity.ExternalIdentity, error) {
-	s.writeAudit(ctx, s.auditEvent(ctx, domainaudit.ActionCreate, "external_identity", "", userID, provider, domainaudit.StatusFailed, "Failed to link external identity", FailureCategory(err), "mcp", secrets...))
+	s.writeAudit(ctx, s.auditEvent(ctx, auditEventParams{action: domainaudit.ActionCreate, resource: "external_identity", resourceID: "", subjectUserID: userID, provider: provider, status: domainaudit.StatusFailed, message: "Failed to link external identity", failure: FailureCategory(err), defaultSource: "mcp", secrets: secrets}))
 	return nil, err
 }
 
-func (s *service) auditEvent(ctx context.Context, action, resource, resourceID, subjectUserID, provider, status, message, failure, defaultSource string, secrets ...string) domainaudit.AuditEvent {
+type auditEventParams struct {
+	action, resource, resourceID, subjectUserID, provider, status, message, failure, defaultSource string
+	secrets                                                                                        []string
+}
+
+func (s *service) auditEvent(ctx context.Context, p auditEventParams) domainaudit.AuditEvent {
+	action, resource, resourceID, subjectUserID, provider, status, message, failure, defaultSource, secrets := p.action, p.resource, p.resourceID, p.subjectUserID, p.provider, p.status, p.message, p.failure, p.defaultSource, p.secrets
 	scope := authscope.FromContext(ctx)
 	actorUserID := scope.ActorUserID()
 	if actorUserID == "" {

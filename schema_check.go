@@ -6,6 +6,11 @@ import (
 	"log/slog"
 )
 
+const (
+	msgReadActivityColumns = "schema check: cannot read space_activities columns"
+	msgReadFinanceTables   = "schema check: cannot read finance tables"
+)
+
 // requiredActivityColumns are added to existing databases by a manual ALTER
 // (migration 000011 only creates them on new databases).
 var requiredActivityColumns = []string{"details", "subject"}
@@ -16,7 +21,7 @@ var requiredActivityColumns = []string{"details", "subject"}
 func checkActivityColumns(ctx context.Context, db *sql.DB, logger *slog.Logger) []string {
 	rows, err := db.QueryContext(ctx, `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'space_activities' AND column_name IN ('details', 'subject')`)
 	if err != nil {
-		logger.Error("schema check: cannot read space_activities columns", "error", err)
+		logger.Error(msgReadActivityColumns, "error", err)
 		return nil
 	}
 	defer func() { _ = rows.Close() }()
@@ -24,13 +29,13 @@ func checkActivityColumns(ctx context.Context, db *sql.DB, logger *slog.Logger) 
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			logger.Error("schema check: cannot read space_activities columns", "error", err)
+			logger.Error(msgReadActivityColumns, "error", err)
 			return nil
 		}
 		present[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		logger.Error("schema check: cannot read space_activities columns", "error", err)
+		logger.Error(msgReadActivityColumns, "error", err)
 		return nil
 	}
 	var missing []string
@@ -60,7 +65,7 @@ var requiredFinanceTables = []string{"finance_accounts", "finance_categories", "
 func checkFinanceTables(ctx context.Context, db *sql.DB, logger *slog.Logger) []string {
 	rows, err := db.QueryContext(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('finance_accounts', 'finance_categories', 'finance_transactions', 'finance_budgets', 'finance_recurring')`)
 	if err != nil {
-		logger.Error("schema check: cannot read finance tables", "error", err)
+		logger.Error(msgReadFinanceTables, "error", err)
 		return nil
 	}
 	defer func() { _ = rows.Close() }()
@@ -68,13 +73,13 @@ func checkFinanceTables(ctx context.Context, db *sql.DB, logger *slog.Logger) []
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			logger.Error("schema check: cannot read finance tables", "error", err)
+			logger.Error(msgReadFinanceTables, "error", err)
 			return nil
 		}
 		present[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		logger.Error("schema check: cannot read finance tables", "error", err)
+		logger.Error(msgReadFinanceTables, "error", err)
 		return nil
 	}
 	var missing []string

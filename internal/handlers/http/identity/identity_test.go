@@ -59,25 +59,30 @@ func (s *identityAuditStub) GetByID(context.Context, string) (dto.AuditTrailResp
 }
 
 func performIdentityRequest(method, route, path, body string, scope authscope.Scope, handler gin.HandlerFunc) *httptest.ResponseRecorder {
-	return performIdentityRequestWithMeta(method, route, path, body, scope, "", "", handler)
+	return performIdentityRequestWithMeta(identityRequestParams{method: method, route: route, path: path, body: body, scope: scope, requestID: "", userAgent: ""}, handler)
 }
 
-func performIdentityRequestWithMeta(method, route, path, body string, scope authscope.Scope, requestID, userAgent string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+type identityRequestParams struct {
+	method, route, path, body, requestID, userAgent string
+	scope                                           authscope.Scope
+}
+
+func performIdentityRequestWithMeta(p identityRequestParams, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Handle(method, route, func(ctx *gin.Context) {
-		ctx.Request = ctx.Request.WithContext(authscope.WithContext(ctx.Request.Context(), scope))
+	router.Handle(p.method, p.route, func(ctx *gin.Context) {
+		ctx.Request = ctx.Request.WithContext(authscope.WithContext(ctx.Request.Context(), p.scope))
 		handler(ctx)
 	})
-	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-	if body != "" {
+	req := httptest.NewRequest(p.method, p.path, bytes.NewBufferString(p.body))
+	if p.body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if requestID != "" {
-		req.Header.Set("X-Request-ID", requestID)
+	if p.requestID != "" {
+		req.Header.Set("X-Request-ID", p.requestID)
 	}
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
+	if p.userAgent != "" {
+		req.Header.Set("User-Agent", p.userAgent)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -165,7 +170,7 @@ func hIssueForTest() gin.HandlerFunc {
 func TestIdentityHandlerAuditsEarlyFailureWithoutBodyOrSecrets(t *testing.T) {
 	audit := &identityAuditStub{}
 	h := NewIdentityHandler(&identityServiceStub{}, audit)
-	rec := performIdentityRequestWithMeta(http.MethodDelete, "/api/hermes/link", "/api/hermes/link", `{"external_id":"profile-a","token":"bearer-secret"}`, authscope.New("user-1", "Jane", "user", nil), "request-1", "identity-agent", h.Revoke)
+	rec := performIdentityRequestWithMeta(identityRequestParams{method: http.MethodDelete, route: "/api/hermes/link", path: "/api/hermes/link", body: `{"external_id":"profile-a","token":"bearer-secret"}`, scope: authscope.New("user-1", "Jane", "user", nil), requestID: "request-1", userAgent: "identity-agent"}, h.Revoke)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
 	}

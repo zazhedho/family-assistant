@@ -90,27 +90,32 @@ func (s *spaceServiceStub) RemoveMember(context.Context, string, string, string)
 }
 
 func performSpaceRequest(method, routePath, requestPath, body string, scope authscope.Scope, handler gin.HandlerFunc) *httptest.ResponseRecorder {
-	return performSpaceRequestWithMeta(method, routePath, requestPath, body, scope, "", "", handler)
+	return performSpaceRequestWithMeta(spaceRequestParams{method: method, route: routePath, path: requestPath, body: body, scope: scope, requestID: "", userAgent: ""}, handler)
 }
 
-func performSpaceRequestWithMeta(method, routePath, requestPath, body string, scope authscope.Scope, requestID, userAgent string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+type spaceRequestParams struct {
+	method, route, path, body, requestID, userAgent string
+	scope                                           authscope.Scope
+}
+
+func performSpaceRequestWithMeta(p spaceRequestParams, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Handle(method, routePath, func(ctx *gin.Context) {
-		if scope.UserID != "" {
-			ctx.Request = ctx.Request.WithContext(authscope.WithContext(ctx.Request.Context(), scope))
+	router.Handle(p.method, p.route, func(ctx *gin.Context) {
+		if p.scope.UserID != "" {
+			ctx.Request = ctx.Request.WithContext(authscope.WithContext(ctx.Request.Context(), p.scope))
 		}
 		handler(ctx)
 	})
-	req := httptest.NewRequest(method, requestPath, bytes.NewBufferString(body))
-	if body != "" {
+	req := httptest.NewRequest(p.method, p.path, bytes.NewBufferString(p.body))
+	if p.body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if requestID != "" {
-		req.Header.Set("X-Request-ID", requestID)
+	if p.requestID != "" {
+		req.Header.Set("X-Request-ID", p.requestID)
 	}
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
+	if p.userAgent != "" {
+		req.Header.Set("User-Agent", p.userAgent)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -250,13 +255,13 @@ func TestSpaceHandlerAuditsEarlyFailuresWithHTTPProvenance(t *testing.T) {
 		call func(*SpaceHandler) *httptest.ResponseRecorder
 	}{
 		{name: "unauthenticated", want: http.StatusUnauthorized, call: func(h *SpaceHandler) *httptest.ResponseRecorder {
-			return performSpaceRequestWithMeta(http.MethodGet, "/api/spaces", "/api/spaces", "", authscope.Scope{}, "00000000-0000-0000-0000-000000000091", "space-agent", h.List)
+			return performSpaceRequestWithMeta(spaceRequestParams{method: http.MethodGet, route: "/api/spaces", path: "/api/spaces", body: "", scope: authscope.Scope{}, requestID: "00000000-0000-0000-0000-000000000091", userAgent: "space-agent"}, h.List)
 		}},
 		{name: "invalid json", want: http.StatusBadRequest, call: func(h *SpaceHandler) *httptest.ResponseRecorder {
-			return performSpaceRequestWithMeta(http.MethodPost, "/api/spaces", "/api/spaces", `{"name":"Family","secret":"raw-body"}`, scope, "00000000-0000-0000-0000-000000000092", "space-agent", h.Create)
+			return performSpaceRequestWithMeta(spaceRequestParams{method: http.MethodPost, route: "/api/spaces", path: "/api/spaces", body: `{"name":"Family","secret":"raw-body"}`, scope: scope, requestID: "00000000-0000-0000-0000-000000000092", userAgent: "space-agent"}, h.Create)
 		}},
 		{name: "invalid uuid", want: http.StatusBadRequest, call: func(h *SpaceHandler) *httptest.ResponseRecorder {
-			return performSpaceRequestWithMeta(http.MethodGet, "/api/spaces/:space_id/members", "/api/spaces/not-a-uuid/members", "", scope, "00000000-0000-0000-0000-000000000093", "space-agent", h.Members)
+			return performSpaceRequestWithMeta(spaceRequestParams{method: http.MethodGet, route: "/api/spaces/:space_id/members", path: "/api/spaces/not-a-uuid/members", body: "", scope: scope, requestID: "00000000-0000-0000-0000-000000000093", userAgent: "space-agent"}, h.Members)
 		}},
 	}
 	for _, tt := range tests {

@@ -124,7 +124,7 @@ func (s *service) CategoryUpdate(ctx context.Context, actor domainidentity.Actor
 	spaceID := resolveSpace(actor, input.Space)
 	var category *domainfinance.Category
 	ops := s.categoryOps(ctx, spaceID, &category)
-	if err := s.updateRow(ctx, actor, spaceID, resourceCategory, input.ID, input.Name, input.Archived, ops); err != nil {
+	if err := s.updateRow(ctx, updateRowParams{actor: actor, spaceID: spaceID, resource: resourceCategory, rawID: input.ID, name: input.Name, archived: input.Archived, ops: ops}); err != nil {
 		return nil, err
 	}
 	return category, nil
