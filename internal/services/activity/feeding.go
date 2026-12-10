@@ -25,7 +25,7 @@ const maxFeedingTimeShift = 12 * time.Hour
 func init() { registerKindHooks("feeding", feedingCreate, feedingUpdate) }
 
 func checkFeedingTimeShift(current *domainactivity.Activity, fields domainactivity.UpdateFields) error {
-	kind := current.Kind
+	kind := domainactivity.NormalizeKind(current.Kind)
 	if fields.Kind != nil {
 		kind = *fields.Kind
 	}
