@@ -104,9 +104,6 @@ func TestFinanceMoneyInputsAcceptNumberAndStringExactly(t *testing.T) {
 		{`"0.1"`, 10},
 		{`10000000000`, domainfinance.MaxAmount},
 		{`"10000000000.00"`, domainfinance.MaxAmount},
-		// An exponent form cannot be told apart from 100 once the SDK has decoded the
-		// argument to float64: it is accepted as 100 (documented, not a defect).
-		{`1e2`, 10000},
 	}
 	for _, tool := range moneyTools() {
 		for _, c := range accepted {
@@ -135,6 +132,7 @@ func TestFinanceMoneyInputsRejectBadValuesNamingTheField(t *testing.T) {
 		{`" 5"`, reasonFormat},
 		{`"+5"`, reasonFormat},
 		{`"1e3"`, reasonFormat},
+		{`1e2`, reasonFormat},
 		{`10000000000.01`, reasonTooLarge},
 		{`"10000000000.01"`, reasonTooLarge},
 		{`99999999999999999999`, reasonTooLarge},
