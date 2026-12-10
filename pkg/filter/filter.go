@@ -29,15 +29,7 @@ func GetBaseParams(ctx *gin.Context, defOrderBy, defOrderDirection string, defLi
 	if req.Page < 1 {
 		req.Page = 1
 	}
-	if req.Limit == -1 {
-		req.Page = 1
-		req.Offset = 0
-	} else {
-		if req.Limit < 1 || req.Limit > 10000 {
-			req.Limit = defLimit
-		}
-		req.Offset = (req.Page - 1) * req.Limit
-	}
+	applyLimitOffset(&req, defLimit)
 	if req.OrderBy == "" {
 		req.OrderBy = defOrderBy
 	}
@@ -49,17 +41,35 @@ func GetBaseParams(ctx *gin.Context, defOrderBy, defOrderDirection string, defLi
 	if req.Filters == nil {
 		req.Filters = make(map[string]any)
 	}
-	if filters, ok := ctx.GetQueryMap("filters"); ok {
-		for k, v := range filters {
-			var jsonVal any
-			if err := json.Unmarshal([]byte(v), &jsonVal); err == nil {
-				req.Filters[k] = jsonVal
-			} else {
-				req.Filters[k] = v
-			}
+	mergeQueryFilters(ctx, req.Filters)
+	return
+}
+
+func applyLimitOffset(req *BaseParams, defLimit int) {
+	if req.Limit == -1 {
+		req.Page = 1
+		req.Offset = 0
+		return
+	}
+	if req.Limit < 1 || req.Limit > 10000 {
+		req.Limit = defLimit
+	}
+	req.Offset = (req.Page - 1) * req.Limit
+}
+
+func mergeQueryFilters(ctx *gin.Context, dst map[string]any) {
+	filters, ok := ctx.GetQueryMap("filters")
+	if !ok {
+		return
+	}
+	for k, v := range filters {
+		var jsonVal any
+		if err := json.Unmarshal([]byte(v), &jsonVal); err == nil {
+			dst[k] = jsonVal
+		} else {
+			dst[k] = v
 		}
 	}
-	return
 }
 
 func whitelistTransform(

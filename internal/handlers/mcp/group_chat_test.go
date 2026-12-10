@@ -181,26 +181,31 @@ func TestGroupExplicitSpaceSelectorIsHonored(t *testing.T) {
 		"shared by name":   "family",
 	} {
 		t.Run(name, func(t *testing.T) {
-			lookup := &groupSpaceLookupStub{spaceID: scheduledTestSpaceID, found: true}
-			server, services := newGroupTestServer(t, lookup)
-			response := callScheduledTool(t, server.URL, "scheduled_message_targets", map[string]any{"space": selector}, groupIdentity("nonce-explicit-"+name))
-			if response.Result == nil || response.Result.IsError {
-				t.Fatalf("explicit selector failed: %+v", response)
-			}
-			if lookup.calls != 0 {
-				t.Fatalf("explicit selector consulted the group binding %d times", lookup.calls)
-			}
-			want := selector
-			if name == "personal by name" {
-				want = groupTestPersonalSpaceID
-			}
-			if name == "shared by name" {
-				want = scheduledTestSpaceID
-			}
-			if services.scheduled.targetSpace != want {
-				t.Fatalf("space = %q, want %q", services.scheduled.targetSpace, want)
-			}
+			assertExplicitSpaceSelector(t, name, selector)
 		})
+	}
+}
+
+func assertExplicitSpaceSelector(t *testing.T, name, selector string) {
+	t.Helper()
+	lookup := &groupSpaceLookupStub{spaceID: scheduledTestSpaceID, found: true}
+	server, services := newGroupTestServer(t, lookup)
+	response := callScheduledTool(t, server.URL, "scheduled_message_targets", map[string]any{"space": selector}, groupIdentity("nonce-explicit-"+name))
+	if response.Result == nil || response.Result.IsError {
+		t.Fatalf("explicit selector failed: %+v", response)
+	}
+	if lookup.calls != 0 {
+		t.Fatalf("explicit selector consulted the group binding %d times", lookup.calls)
+	}
+	want := selector
+	if name == "personal by name" {
+		want = groupTestPersonalSpaceID
+	}
+	if name == "shared by name" {
+		want = scheduledTestSpaceID
+	}
+	if services.scheduled.targetSpace != want {
+		t.Fatalf("space = %q, want %q", services.scheduled.targetSpace, want)
 	}
 }
 
@@ -325,37 +330,42 @@ func TestIsVerifiedSharedChat(t *testing.T) {
 func TestSharedChatsOnAnyChannelRefuseDMOnlyToolsAndBlankSpaceFallback(t *testing.T) {
 	for _, tc := range sharedChatCases {
 		t.Run(tc.name, func(t *testing.T) {
-			lookup := &groupSpaceLookupStub{}
-			server, services := newGroupTestServer(t, lookup)
-			identity := func(suffix string) *IdentityEnvelope {
-				return channelChatIdentity("nonce-shared-"+tc.name+suffix, tc.channel, groupTestChatID, tc.chatType)
-			}
-
-			refused := callScheduledTool(t, server.URL, "identity_link", map[string]any{"code": "ABC123"}, identity("-link"))
-			assertScheduledToolError(t, refused, dmRequiredMessage)
-			refused = callScheduledTool(t, server.URL, "account_register", map[string]any{"name": "Sam", "birth_date": "1990-01-02", "consent": true}, identity("-register"))
-			assertScheduledToolError(t, refused, dmRequiredMessage)
-			refused = callScheduledTool(t, server.URL, "invitation_create", map[string]any{"space": scheduledTestSpaceID, "role_name": "space_member"}, identity("-invite"))
-			assertScheduledToolError(t, refused, dmRequiredMessage)
-			if services.link.calls != 0 || services.registrar.calls != 0 || services.invitation.createCalls != 0 {
-				t.Fatalf("DM-only tools reached services: link=%d register=%d invite=%d", services.link.calls, services.registrar.calls, services.invitation.createCalls)
-			}
-
-			blank := callScheduledTool(t, server.URL, "scheduled_message_targets", map[string]any{}, identity("-blank"))
-			assertScheduledToolError(t, blank, "space is required in a group chat that is not bound to a Space")
-			if services.scheduled.targetCalls != 0 || services.scheduled.targetSpace == groupTestPersonalSpaceID {
-				t.Fatalf("blank selector reached service (calls=%d space=%q)", services.scheduled.targetCalls, services.scheduled.targetSpace)
-			}
-			if lookup.calls != 1 || lookup.channel != tc.channel || lookup.chatID != groupTestChatID {
-				t.Fatalf("lookup = %+v; want one call for %s/%s", lookup, tc.channel, groupTestChatID)
-			}
-
-			bind := callScheduledTool(t, server.URL, "space_channel_bind", map[string]any{}, identity("-bind"))
-			assertScheduledToolError(t, bind, "space is required to bind a group chat to a Space")
-			if services.scheduled.bindCalls != 0 {
-				t.Fatal("blank bind reached the service")
-			}
+			assertSharedChatRefusals(t, tc.name, tc.channel, tc.chatType)
 		})
+	}
+}
+
+func assertSharedChatRefusals(t *testing.T, name, channel, chatType string) {
+	t.Helper()
+	lookup := &groupSpaceLookupStub{}
+	server, services := newGroupTestServer(t, lookup)
+	identity := func(suffix string) *IdentityEnvelope {
+		return channelChatIdentity("nonce-shared-"+name+suffix, channel, groupTestChatID, chatType)
+	}
+
+	refused := callScheduledTool(t, server.URL, "identity_link", map[string]any{"code": "ABC123"}, identity("-link"))
+	assertScheduledToolError(t, refused, dmRequiredMessage)
+	refused = callScheduledTool(t, server.URL, "account_register", map[string]any{"name": "Sam", "birth_date": "1990-01-02", "consent": true}, identity("-register"))
+	assertScheduledToolError(t, refused, dmRequiredMessage)
+	refused = callScheduledTool(t, server.URL, "invitation_create", map[string]any{"space": scheduledTestSpaceID, "role_name": "space_member"}, identity("-invite"))
+	assertScheduledToolError(t, refused, dmRequiredMessage)
+	if services.link.calls != 0 || services.registrar.calls != 0 || services.invitation.createCalls != 0 {
+		t.Fatalf("DM-only tools reached services: link=%d register=%d invite=%d", services.link.calls, services.registrar.calls, services.invitation.createCalls)
+	}
+
+	blank := callScheduledTool(t, server.URL, "scheduled_message_targets", map[string]any{}, identity("-blank"))
+	assertScheduledToolError(t, blank, "space is required in a group chat that is not bound to a Space")
+	if services.scheduled.targetCalls != 0 || services.scheduled.targetSpace == groupTestPersonalSpaceID {
+		t.Fatalf("blank selector reached service (calls=%d space=%q)", services.scheduled.targetCalls, services.scheduled.targetSpace)
+	}
+	if lookup.calls != 1 || lookup.channel != channel || lookup.chatID != groupTestChatID {
+		t.Fatalf("lookup = %+v; want one call for %s/%s", lookup, channel, groupTestChatID)
+	}
+
+	bind := callScheduledTool(t, server.URL, "space_channel_bind", map[string]any{}, identity("-bind"))
+	assertScheduledToolError(t, bind, "space is required to bind a group chat to a Space")
+	if services.scheduled.bindCalls != 0 {
+		t.Fatal("blank bind reached the service")
 	}
 }
 
@@ -422,36 +432,46 @@ func TestMembershipOutputsOmitContactDetailsAndInternalIDs(t *testing.T) {
 			if response.Result == nil || response.Result.IsError {
 				t.Fatalf("%s failed: %+v", call.tool, response)
 			}
-			var decoded map[string]json.RawMessage
-			if err := json.Unmarshal(response.Result.StructuredOutput, &decoded); err != nil {
-				t.Fatalf("%s output is not a JSON object: %s", call.tool, response.Result.StructuredOutput)
-			}
-			var item map[string]any
-			if len(call.path) == 1 {
-				var list []map[string]any
-				if err := json.Unmarshal(decoded[call.path[0]], &list); err != nil || len(list) != 1 {
-					t.Fatalf("%s list = %s, %v", call.tool, decoded[call.path[0]], err)
-				}
-				item = list[0]
-			} else {
-				if err := json.Unmarshal(response.Result.StructuredOutput, &item); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, forbidden := range []string{"user_email", "user_id", "role_id"} {
-				if _, exists := item[forbidden]; exists {
-					t.Errorf("%s output exposes %q: %v", call.tool, forbidden, item)
-				}
-			}
-			for _, required := range []string{"id", "space_id", "space_name", "space_type", "space_category", "user_name", "role_name", "status"} {
-				if _, exists := item[required]; !exists {
-					t.Errorf("%s output lacks %q: %v", call.tool, required, item)
-				}
-			}
+			item := membershipOutputItem(t, call.tool, call.path, response)
+			assertMembershipItemFields(t, call.tool, item)
 			if strings.Contains(string(response.Result.StructuredOutput), "sam@example.com") {
 				t.Errorf("%s leaked the member email: %s", call.tool, response.Result.StructuredOutput)
 			}
 		})
+	}
+}
+
+func membershipOutputItem(t *testing.T, tool string, path []string, response mcpServerResponse) map[string]any {
+	t.Helper()
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(response.Result.StructuredOutput, &decoded); err != nil {
+		t.Fatalf("%s output is not a JSON object: %s", tool, response.Result.StructuredOutput)
+	}
+	var item map[string]any
+	if len(path) == 1 {
+		var list []map[string]any
+		if err := json.Unmarshal(decoded[path[0]], &list); err != nil || len(list) != 1 {
+			t.Fatalf("%s list = %s, %v", tool, decoded[path[0]], err)
+		}
+		return list[0]
+	}
+	if err := json.Unmarshal(response.Result.StructuredOutput, &item); err != nil {
+		t.Fatal(err)
+	}
+	return item
+}
+
+func assertMembershipItemFields(t *testing.T, tool string, item map[string]any) {
+	t.Helper()
+	for _, forbidden := range []string{"user_email", "user_id", "role_id"} {
+		if _, exists := item[forbidden]; exists {
+			t.Errorf("%s output exposes %q: %v", tool, forbidden, item)
+		}
+	}
+	for _, required := range []string{"id", "space_id", "space_name", "space_type", "space_category", "user_name", "role_name", "status"} {
+		if _, exists := item[required]; !exists {
+			t.Errorf("%s output lacks %q: %v", tool, required, item)
+		}
 	}
 }
 

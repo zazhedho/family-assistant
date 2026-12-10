@@ -48,46 +48,11 @@ func SelectSpace(ctx context.Context, actor domainidentity.ActorContext, selecto
 		return domainidentity.ActorContext{}, ErrNotFound
 	}
 
-	selector = strings.TrimSpace(selector)
-	var selected *domainspace.ResolvedMembership
-	if selector == "" {
-		for i := range active {
-			if strings.EqualFold(strings.TrimSpace(active[i].SpaceType), domainspace.TypePersonal) {
-				if selected != nil {
-					return domainidentity.ActorContext{}, ErrSpaceSelectionMisconfigured
-				}
-				selected = &active[i]
-			}
-		}
-		if selected == nil {
-			return domainidentity.ActorContext{}, ErrNotFound
-		}
-	} else {
-		for i := range active {
-			if sameSpaceID(active[i].SpaceID, selector) {
-				selected = &active[i]
-				break
-			}
-		}
-		if selected == nil {
-			matches := make([]*domainspace.ResolvedMembership, 0, 1)
-			for i := range active {
-				if sameSpaceName(active[i].SpaceName, selector) {
-					matches = append(matches, &active[i])
-				}
-			}
-			switch len(matches) {
-			case 0:
-				return domainidentity.ActorContext{}, ErrNotFound
-			case 1:
-				selected = matches[0]
-			default:
-				return domainidentity.ActorContext{}, &ValidationError{Field: "space", Reason: "matches multiple active Spaces"}
-			}
-		}
+	selected, err := selectMembership(active, strings.TrimSpace(selector))
+	if err != nil {
+		return domainidentity.ActorContext{}, err
 	}
-
-	if selected == nil || strings.TrimSpace(selected.SpaceID) == "" || strings.TrimSpace(selected.ID) == "" || strings.TrimSpace(selected.RoleID) == "" || strings.TrimSpace(selected.RoleName) == "" {
+	if strings.TrimSpace(selected.SpaceID) == "" || strings.TrimSpace(selected.ID) == "" || strings.TrimSpace(selected.RoleID) == "" || strings.TrimSpace(selected.RoleName) == "" {
 		return domainidentity.ActorContext{}, ErrSpaceSelectionMisconfigured
 	}
 	if permissions == nil {
@@ -108,6 +73,50 @@ func SelectSpace(ctx context.Context, actor domainidentity.ActorContext, selecto
 	selectedActor.RoleName = strings.TrimSpace(selected.RoleName)
 	selectedActor.Permissions = permissionSet
 	return selectedActor, nil
+}
+
+// selectMembership picks the membership for selector: the single personal
+// Space when empty, otherwise a Space id match, then a unique Space name match.
+func selectMembership(active []domainspace.ResolvedMembership, selector string) (*domainspace.ResolvedMembership, error) {
+	if selector == "" {
+		return personalMembership(active)
+	}
+	for i := range active {
+		if sameSpaceID(active[i].SpaceID, selector) {
+			return &active[i], nil
+		}
+	}
+	matches := make([]*domainspace.ResolvedMembership, 0, 1)
+	for i := range active {
+		if sameSpaceName(active[i].SpaceName, selector) {
+			matches = append(matches, &active[i])
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, ErrNotFound
+	case 1:
+		return matches[0], nil
+	default:
+		return nil, &ValidationError{Field: "space", Reason: "matches multiple active Spaces"}
+	}
+}
+
+func personalMembership(active []domainspace.ResolvedMembership) (*domainspace.ResolvedMembership, error) {
+	var selected *domainspace.ResolvedMembership
+	for i := range active {
+		if !strings.EqualFold(strings.TrimSpace(active[i].SpaceType), domainspace.TypePersonal) {
+			continue
+		}
+		if selected != nil {
+			return nil, ErrSpaceSelectionMisconfigured
+		}
+		selected = &active[i]
+	}
+	if selected == nil {
+		return nil, ErrNotFound
+	}
+	return selected, nil
 }
 
 func activeMembershipsForUser(userID string, memberships []domainspace.ResolvedMembership) []domainspace.ResolvedMembership {

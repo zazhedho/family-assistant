@@ -22,33 +22,59 @@ func validateFeeding(d Details) error {
 	if err != nil {
 		return err
 	}
-	if v, ok := d["leftover_reported_at"]; ok {
-		s, isStr := v.(string)
-		if !isStr {
-			return detailsErr("details.leftover_reported_at", "must be an RFC3339 timestamp")
-		}
-		if _, perr := time.Parse(time.RFC3339, s); perr != nil {
-			return detailsErr("details.leftover_reported_at", "must be an RFC3339 timestamp")
-		}
+	if err := validateLeftoverReportedAt(d); err != nil {
+		return err
 	}
-	outcome := ""
-	if v, ok := d["outcome"]; ok {
-		s, isStr := v.(string)
-		if !isStr || (s != OutcomeFinished && s != OutcomeExpired) {
-			return detailsErr("details.outcome", "must be finished or expired")
-		}
-		outcome = s
+	outcome, err := feedingOutcome(d)
+	if err != nil {
+		return err
 	}
-	if hasVolume && hasLeftover && leftover > volume {
+	return checkFeedingAmounts(feedingAmounts{volume, leftover, expired, hasVolume, hasLeftover, hasExpired}, outcome)
+}
+
+type feedingAmounts struct {
+	volume, leftover, expired          int
+	hasVolume, hasLeftover, hasExpired bool
+}
+
+func validateLeftoverReportedAt(d Details) error {
+	v, ok := d["leftover_reported_at"]
+	if !ok {
+		return nil
+	}
+	s, isStr := v.(string)
+	if !isStr {
+		return detailsErr("details.leftover_reported_at", "must be an RFC3339 timestamp")
+	}
+	if _, perr := time.Parse(time.RFC3339, s); perr != nil {
+		return detailsErr("details.leftover_reported_at", "must be an RFC3339 timestamp")
+	}
+	return nil
+}
+
+func feedingOutcome(d Details) (string, error) {
+	v, ok := d["outcome"]
+	if !ok {
+		return "", nil
+	}
+	s, isStr := v.(string)
+	if !isStr || (s != OutcomeFinished && s != OutcomeExpired) {
+		return "", detailsErr("details.outcome", "must be finished or expired")
+	}
+	return s, nil
+}
+
+func checkFeedingAmounts(f feedingAmounts, outcome string) error {
+	if f.hasVolume && f.hasLeftover && f.leftover > f.volume {
 		return detailsErr("details.leftover_ml", "must not exceed volume_ml")
 	}
-	if hasVolume && hasExpired && expired > volume {
+	if f.hasVolume && f.hasExpired && f.expired > f.volume {
 		return detailsErr(fieldExpiredML, "must not exceed volume_ml")
 	}
-	if hasLeftover && hasExpired && expired > leftover {
+	if f.hasLeftover && f.hasExpired && f.expired > f.leftover {
 		return detailsErr(fieldExpiredML, "must not exceed leftover_ml")
 	}
-	if outcome == OutcomeExpired && !hasExpired {
+	if outcome == OutcomeExpired && !f.hasExpired {
 		return detailsErr(fieldExpiredML, "is required when outcome is expired")
 	}
 	return nil

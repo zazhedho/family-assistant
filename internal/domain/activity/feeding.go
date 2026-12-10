@@ -95,34 +95,47 @@ func pick(matches, feedings []Activity) (*Activity, error) {
 // within tolerance, else the open feedings in the lookback window.
 func SelectFeeding(feedings []Activity, sel FeedingSelector) (*Activity, error) {
 	if sel.FeedingID != "" {
-		for i := range feedings {
-			if feedings[i].ID == sel.FeedingID {
-				a := feedings[i]
-				return &a, nil
-			}
-		}
-		return nil, &FeedingTargetError{Reason: "none", Candidates: recent(feedings)}
+		return selectFeedingByID(feedings, sel.FeedingID)
 	}
-	var matches []Activity
 	if sel.FeedingTime != nil {
-		for _, a := range feedings {
-			d := a.OccurredAt.Sub(*sel.FeedingTime)
-			if d < 0 {
-				d = -d
-			}
-			if d <= FeedingTimeTolerance {
-				matches = append(matches, a)
-			}
-		}
-		return pick(matches, feedings)
+		return pick(feedingsNearTime(feedings, *sel.FeedingTime), feedings)
 	}
+	return pick(openFeedingsInWindow(feedings, sel.MessageAt), feedings)
+}
+
+func feedingsNearTime(feedings []Activity, at time.Time) []Activity {
+	var matches []Activity
 	for _, a := range feedings {
-		if !isOpenFeeding(a) || a.OccurredAt.After(sel.MessageAt) || sel.MessageAt.Sub(a.OccurredAt) > FeedingOpenLookback {
+		d := a.OccurredAt.Sub(at)
+		if d < 0 {
+			d = -d
+		}
+		if d <= FeedingTimeTolerance {
+			matches = append(matches, a)
+		}
+	}
+	return matches
+}
+
+func openFeedingsInWindow(feedings []Activity, messageAt time.Time) []Activity {
+	var matches []Activity
+	for _, a := range feedings {
+		if !isOpenFeeding(a) || a.OccurredAt.After(messageAt) || messageAt.Sub(a.OccurredAt) > FeedingOpenLookback {
 			continue
 		}
 		matches = append(matches, a)
 	}
-	return pick(matches, feedings)
+	return matches
+}
+
+func selectFeedingByID(feedings []Activity, id string) (*Activity, error) {
+	for i := range feedings {
+		if feedings[i].ID == id {
+			a := feedings[i]
+			return &a, nil
+		}
+	}
+	return nil, &FeedingTargetError{Reason: "none", Candidates: recent(feedings)}
 }
 
 // ApplyFeedingReport merges a report into feeding details. A leftover-only
@@ -130,48 +143,15 @@ func SelectFeeding(feedings []Activity, sel FeedingSelector) (*Activity, error) 
 // changed=false (and the unchanged details) when the report matches the
 // stored state.
 func ApplyFeedingReport(current Details, report FeedingReport, reportedAt time.Time) (Details, bool, error) {
-	if report.LeftoverML == nil && report.Outcome == "" {
-		return nil, false, detailsErr("report", "leftover_ml or outcome is required")
-	}
-	if report.Outcome != "" && report.Outcome != OutcomeFinished && report.Outcome != OutcomeExpired {
-		return nil, false, detailsErr("outcome", "must be finished or expired")
-	}
-	for name, p := range map[string]*int{"leftover_ml": report.LeftoverML, "expired_ml": report.ExpiredML} {
-		if p != nil && *p < 0 {
-			return nil, false, detailsErr(name, "must be >= 0")
-		}
+	if err := validateFeedingReport(report); err != nil {
+		return nil, false, err
 	}
 	next := ApplyDetailsPatch(current, nil)
 	if report.LeftoverML != nil {
 		next["leftover_ml"] = *report.LeftoverML
 	}
-	switch report.Outcome {
-	case "":
-		// A leftover-only report reopens the feeding: corrections overwrite,
-		// so an earlier outcome and its expired amount are cleared.
-		if report.ExpiredML != nil {
-			return nil, false, detailsErr("expired_ml", "requires outcome expired")
-		}
-		delete(next, "outcome")
-		delete(next, "expired_ml")
-	case OutcomeFinished:
-		if report.ExpiredML != nil && *report.ExpiredML != 0 {
-			return nil, false, detailsErr("expired_ml", "must be 0 when outcome is finished")
-		}
-		next["outcome"] = OutcomeFinished
-		next["expired_ml"] = 0
-	case OutcomeExpired:
-		next["outcome"] = OutcomeExpired
-		if report.ExpiredML != nil {
-			next["expired_ml"] = *report.ExpiredML
-		} else {
-			stored, ok := toInt(current["expired_ml"])
-			// A stored 0 belongs to a finished feeding, not to an expiry.
-			if !ok || (stringOf(current["outcome"]) == OutcomeFinished && stored == 0) {
-				return nil, false, detailsErr("expired_ml", "is required when outcome is expired")
-			}
-			next["expired_ml"] = stored
-		}
+	if err := applyReportOutcome(next, current, report); err != nil {
+		return nil, false, err
 	}
 
 	if err := validateFeeding(next); err != nil {
@@ -188,6 +168,54 @@ func ApplyFeedingReport(current Details, report FeedingReport, reportedAt time.T
 		next["leftover_reported_at"] = reportedAt.Format(time.RFC3339)
 	}
 	return next, true, nil
+}
+
+func validateFeedingReport(report FeedingReport) error {
+	if report.LeftoverML == nil && report.Outcome == "" {
+		return detailsErr("report", "leftover_ml or outcome is required")
+	}
+	if report.Outcome != "" && report.Outcome != OutcomeFinished && report.Outcome != OutcomeExpired {
+		return detailsErr("outcome", "must be finished or expired")
+	}
+	for name, p := range map[string]*int{"leftover_ml": report.LeftoverML, "expired_ml": report.ExpiredML} {
+		if p != nil && *p < 0 {
+			return detailsErr(name, "must be >= 0")
+		}
+	}
+	return nil
+}
+
+// applyReportOutcome writes the outcome and expired amount into next.
+func applyReportOutcome(next, current Details, report FeedingReport) error {
+	switch report.Outcome {
+	case "":
+		// A leftover-only report reopens the feeding: corrections overwrite,
+		// so an earlier outcome and its expired amount are cleared.
+		if report.ExpiredML != nil {
+			return detailsErr("expired_ml", "requires outcome expired")
+		}
+		delete(next, "outcome")
+		delete(next, "expired_ml")
+	case OutcomeFinished:
+		if report.ExpiredML != nil && *report.ExpiredML != 0 {
+			return detailsErr("expired_ml", "must be 0 when outcome is finished")
+		}
+		next["outcome"] = OutcomeFinished
+		next["expired_ml"] = 0
+	case OutcomeExpired:
+		next["outcome"] = OutcomeExpired
+		if report.ExpiredML != nil {
+			next["expired_ml"] = *report.ExpiredML
+			return nil
+		}
+		stored, ok := toInt(current["expired_ml"])
+		// A stored 0 belongs to a finished feeding, not to an expiry.
+		if !ok || (stringOf(current["outcome"]) == OutcomeFinished && stored == 0) {
+			return detailsErr("expired_ml", "is required when outcome is expired")
+		}
+		next["expired_ml"] = stored
+	}
+	return nil
 }
 
 func stringOf(v any) string {

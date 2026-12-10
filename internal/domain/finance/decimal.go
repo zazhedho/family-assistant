@@ -30,6 +30,23 @@ var (
 	ErrAmountTooLarge = errors.New("is too large: it exceeds the maximum of 10000000000.00")
 )
 
+func splitDecimal(s string) (whole, frac string, hasDot bool) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			return s[:i], s[i+1:], true
+		}
+	}
+	return s, "", false
+}
+
+func wholeDigitsToSen(whole string) int64 {
+	var sen int64
+	for i := 0; i < len(whole); i++ {
+		sen = sen*10 + int64(whole[i]-'0')
+	}
+	return sen * senPerRupiah
+}
+
 // ParseMoney parses strict decimal text into sen: an optional leading '-'
 // (only when allowNegative), digits, and optionally '.' followed by 1 or 2
 // digits. The result is bounded by -MaxAmount..MaxAmount; zero is accepted
@@ -40,13 +57,7 @@ func ParseMoney(s string, allowNegative bool) (Money, error) {
 		neg = true
 		s = s[1:]
 	}
-	whole, frac, hasDot := s, "", false
-	for i := 0; i < len(s); i++ {
-		if s[i] == '.' {
-			whole, frac, hasDot = s[:i], s[i+1:], true
-			break
-		}
-	}
+	whole, frac, hasDot := splitDecimal(s)
 	if whole == "" || !allDigits(whole) || (hasDot && (frac == "" || !allDigits(frac))) {
 		return 0, ErrMoneyFormat
 	}
@@ -59,11 +70,7 @@ func ParseMoney(s string, allowNegative bool) (Money, error) {
 	if len(whole) > maxWholeDigits {
 		return 0, ErrAmountTooLarge
 	}
-	var sen int64
-	for i := 0; i < len(whole); i++ {
-		sen = sen*10 + int64(whole[i]-'0')
-	}
-	sen *= senPerRupiah
+	sen := wholeDigitsToSen(whole)
 	switch len(frac) {
 	case 1:
 		sen += int64(frac[0]-'0') * 10

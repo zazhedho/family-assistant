@@ -1113,6 +1113,13 @@ func TestUserServiceErrorBranches(t *testing.T) {
 		t.Fatalf("hash password: %v", err)
 	}
 
+	checkUserServiceLoginUpdateAndPasswordErrors(t, oldPassword)
+	checkUserServiceResetLogoutAndListErrors(t, oldPassword)
+}
+
+func checkUserServiceLoginUpdateAndPasswordErrors(t *testing.T, oldPassword []byte) {
+	t.Helper()
+	var err error
 	service := NewUserService(&userRepoMock{
 		emailUser: domainuser.Users{Id: "user-1", Email: "jane@example.com", Password: string(oldPassword), Role: utils.RoleViewer},
 		updateErr: errors.New("update failed"),
@@ -1152,8 +1159,11 @@ func TestUserServiceErrorBranches(t *testing.T) {
 	if err == nil || err.Error() != "new password must be different from current password" {
 		t.Fatalf("expected same password error, got %v", err)
 	}
+}
 
-	service = NewUserService(&userRepoMock{emailErr: gorm.ErrRecordNotFound}, &authRepoMock{}, &roleRepoUserMock{}, &permissionRepoUserMock{})
+func checkUserServiceResetLogoutAndListErrors(t *testing.T, oldPassword []byte) {
+	t.Helper()
+	service := NewUserService(&userRepoMock{emailErr: gorm.ErrRecordNotFound}, &authRepoMock{}, &roleRepoUserMock{}, &permissionRepoUserMock{})
 	token, err := service.ForgotPassword(context.Background(), dto.ForgotPasswordRequest{Email: "missing@example.com"})
 	if err != nil || token != "" {
 		t.Fatalf("expected missing forgot password to return empty success, token=%q err=%v", token, err)
@@ -1178,7 +1188,12 @@ func TestUserServiceErrorBranches(t *testing.T) {
 		t.Fatalf("expected password update to be skipped when reset token blacklist fails")
 	}
 
-	service = NewUserService(&userRepoMock{emailErr: gorm.ErrRecordNotFound}, &authRepoMock{}, &roleRepoUserMock{}, &permissionRepoUserMock{})
+	checkUserServiceResetByEmailLogoutAndListErrors(t, resetUser)
+}
+
+func checkUserServiceResetByEmailLogoutAndListErrors(t *testing.T, resetUser domainuser.Users) {
+	t.Helper()
+	service := NewUserService(&userRepoMock{emailErr: gorm.ErrRecordNotFound}, &authRepoMock{}, &roleRepoUserMock{}, &permissionRepoUserMock{})
 	if err := service.ResetPasswordByEmail(context.Background(), "missing@example.com", "Password1!"); err == nil || err.Error() != "user not found" {
 		t.Fatalf("expected reset by email missing user, got %v", err)
 	}

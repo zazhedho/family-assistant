@@ -73,20 +73,33 @@ func (s *Service) Register(ctx context.Context, input dto.AccountRegistrationInp
 	if !errors.Is(err, domainidentity.ErrIdentityNotFound) {
 		return dto.AccountRegistrationResult{}, s.fail(ctx, channel, provider, err)
 	}
-	if s.roles == nil {
-		return dto.AccountRegistrationResult{}, s.fail(ctx, channel, provider, errors.New("onboarding roles are not configured"))
+	viewerRoleID, ownerRoleID, err := s.registrationRoleIDs(ctx)
+	if err != nil {
+		return dto.AccountRegistrationResult{}, s.fail(ctx, channel, provider, err)
 	}
 
+	registration := s.newRegistration(name, birthDate, provider, externalID, whatsappPhone(provider, channel, externalID), viewerRoleID, ownerRoleID)
+	return s.persistRegistration(ctx, channel, provider, externalID, registration)
+}
+
+func (s *Service) registrationRoleIDs(ctx context.Context) (viewerID, ownerID string, err error) {
+	if s.roles == nil {
+		return "", "", errors.New("onboarding roles are not configured")
+	}
 	viewer, err := s.roles.GetByName(ctx, utils.RoleViewer)
 	if err != nil || strings.TrimSpace(viewer.Id) == "" {
-		return dto.AccountRegistrationResult{}, s.fail(ctx, channel, provider, errors.New("role viewer is not configured"))
+		return "", "", errors.New("role viewer is not configured")
 	}
 	owner, err := s.roles.GetByName(ctx, "space_owner")
 	if err != nil || strings.TrimSpace(owner.Id) == "" {
-		return dto.AccountRegistrationResult{}, s.fail(ctx, channel, provider, errors.New("role space_owner is not configured"))
+		return "", "", errors.New("role space_owner is not configured")
 	}
+	return viewer.Id, owner.Id, nil
+}
 
-	registration := s.newRegistration(name, birthDate, provider, externalID, whatsappPhone(provider, channel, externalID), viewer.Id, owner.Id)
+// persistRegistration stores the registration; if a concurrent registration of
+// the same identity won the race, it returns that account instead.
+func (s *Service) persistRegistration(ctx context.Context, channel, provider, externalID string, registration domainonboarding.Registration) (dto.AccountRegistrationResult, error) {
 	if err := s.repository.Create(ctx, registration); err != nil {
 		if errors.Is(err, domainidentity.ErrIdentityConflict) {
 			winner, findErr := s.repository.FindByExternalIdentity(ctx, provider, externalID)

@@ -28,17 +28,7 @@ func ResolveAccessibleMenus(activeMenus []domainmenu.MenuItem, resources []strin
 			continue
 		}
 
-		allowedIDs[menu.Id] = struct{}{}
-		parentID := menu.ParentId
-		for parentID != nil && *parentID != "" {
-			parentMenu, exists := menuByID[*parentID]
-			if !exists || !parentMenu.IsActive || parentMenu.DeletedAt.Valid {
-				break
-			}
-
-			allowedIDs[parentMenu.Id] = struct{}{}
-			parentID = parentMenu.ParentId
-		}
+		markMenuAndActiveAncestors(allowedIDs, menu, menuByID)
 	}
 
 	ret := make([]domainmenu.MenuItem, 0, len(allowedIDs))
@@ -49,6 +39,21 @@ func ResolveAccessibleMenus(activeMenus []domainmenu.MenuItem, resources []strin
 	}
 
 	return ret
+}
+
+// markMenuAndActiveAncestors allows menu and walks up its chain of active parents.
+func markMenuAndActiveAncestors(allowedIDs map[string]struct{}, menu domainmenu.MenuItem, menuByID map[string]domainmenu.MenuItem) {
+	allowedIDs[menu.Id] = struct{}{}
+	parentID := menu.ParentId
+	for parentID != nil && *parentID != "" {
+		parentMenu, exists := menuByID[*parentID]
+		if !exists || !parentMenu.IsActive || parentMenu.DeletedAt.Valid {
+			break
+		}
+
+		allowedIDs[parentMenu.Id] = struct{}{}
+		parentID = parentMenu.ParentId
+	}
 }
 
 func ResolveAccessibleMenuIDs(activeMenus []domainmenu.MenuItem, resources []string) []string {

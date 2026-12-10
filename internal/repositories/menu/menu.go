@@ -63,6 +63,24 @@ func (r *repo) GetUserMenus(ctx context.Context, userId string) (ret []domainmen
 		return []domainmenu.MenuItem{}, nil
 	}
 
+	if ret, err = r.menusForRole(ctx, *user.RoleId); err != nil {
+		return nil, err
+	}
+	if ret, err = r.withAncestors(ctx, ret); err != nil {
+		return nil, err
+	}
+
+	sort.SliceStable(ret, func(i, j int) bool {
+		if ret[i].OrderIndex == ret[j].OrderIndex {
+			return ret[i].DisplayName < ret[j].DisplayName
+		}
+		return ret[i].OrderIndex < ret[j].OrderIndex
+	})
+
+	return ret, nil
+}
+
+func (r *repo) menusForRole(ctx context.Context, roleID string) (ret []domainmenu.MenuItem, err error) {
 	query := `
 		SELECT DISTINCT m.*
 		FROM menu_items m
@@ -74,24 +92,24 @@ func (r *repo) GetUserMenus(ctx context.Context, userId string) (ret []domainmen
 		  AND p.deleted_at IS NULL
 		ORDER BY m.order_index ASC
 	`
-	if err = r.DB.WithContext(ctx).Raw(query, *user.RoleId).Scan(&ret).Error; err != nil {
+	if err = r.DB.WithContext(ctx).Raw(query, roleID).Scan(&ret).Error; err != nil {
 		return nil, err
 	}
+	return ret, nil
+}
 
+// withAncestors appends the active ancestors of menus that are not already present.
+func (r *repo) withAncestors(ctx context.Context, ret []domainmenu.MenuItem) ([]domainmenu.MenuItem, error) {
 	menuByID := make(map[string]domainmenu.MenuItem, len(ret))
 	pendingParentIDs := make([]string, 0)
 	for _, menu := range ret {
 		menuByID[menu.Id] = menu
-		if menu.ParentId != nil && *menu.ParentId != "" {
-			if _, exists := menuByID[*menu.ParentId]; !exists {
-				pendingParentIDs = append(pendingParentIDs, *menu.ParentId)
-			}
-		}
+		pendingParentIDs = appendMissingParent(pendingParentIDs, menu, menuByID)
 	}
 
 	for len(pendingParentIDs) > 0 {
 		var parentMenus []domainmenu.MenuItem
-		if err = r.DB.WithContext(ctx).
+		if err := r.DB.WithContext(ctx).
 			Where("id IN ? AND is_active = ? AND deleted_at IS NULL", pendingParentIDs, true).
 			Find(&parentMenus).Error; err != nil {
 			return nil, err
@@ -105,23 +123,21 @@ func (r *repo) GetUserMenus(ctx context.Context, userId string) (ret []domainmen
 
 			menuByID[menu.Id] = menu
 			ret = append(ret, menu)
-
-			if menu.ParentId != nil && *menu.ParentId != "" {
-				if _, exists := menuByID[*menu.ParentId]; !exists {
-					nextParentIDs = append(nextParentIDs, *menu.ParentId)
-				}
-			}
+			nextParentIDs = appendMissingParent(nextParentIDs, menu, menuByID)
 		}
 
 		pendingParentIDs = nextParentIDs
 	}
-
-	sort.SliceStable(ret, func(i, j int) bool {
-		if ret[i].OrderIndex == ret[j].OrderIndex {
-			return ret[i].DisplayName < ret[j].DisplayName
-		}
-		return ret[i].OrderIndex < ret[j].OrderIndex
-	})
-
 	return ret, nil
+}
+
+// appendMissingParent adds menu's parent id to ids when it is set and not yet loaded.
+func appendMissingParent(ids []string, menu domainmenu.MenuItem, menuByID map[string]domainmenu.MenuItem) []string {
+	if menu.ParentId == nil || *menu.ParentId == "" {
+		return ids
+	}
+	if _, exists := menuByID[*menu.ParentId]; exists {
+		return ids
+	}
+	return append(ids, *menu.ParentId)
 }

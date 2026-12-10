@@ -40,52 +40,75 @@ func TestActivityCreateWithReminderCreatesActivityAndReminder(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			activityService := &mcpActivityServiceStub{created: &domainactivity.Activity{
-				ID: "activity-1", SpaceID: mcpSpaceID, Kind: "feeding", Note: "15 minutes",
-			}}
-			reminderService := &reminderToolServiceStub{}
-			resolver := activityReminderResolver()
-			server := activityReminderHTTPServer(t, resolver, activityService, reminderService, "identity-secret")
-
-			identity := newSignedIdentityEnvelope("identity-secret", time.Now())
-			identity.Nonce = "activity-reminder-" + strings.ReplaceAll(tt.name, " ", "-")
-			identity.ChatID = "120363@g.us"
-			identity.ChatType = "group"
-			identity.Signature = signIdentityEnvelope("identity-secret", identity)
-			arguments := activityReminderArguments(tt.reminder)
-			arguments[identityArgumentName] = identity
-			response := callActivityReminderTool(t, server.URL, arguments)
-			if response.Error != nil || response.Result == nil || response.Result.IsError {
-				t.Fatalf("activity_create_with_reminder response = %+v", response)
-			}
-
-			var output struct {
-				Status   string                   `json:"status"`
-				Activity *domainactivity.Activity `json:"activity"`
-				Reminder *ReminderOutput          `json:"reminder"`
-			}
-			if err := json.Unmarshal(response.Result.StructuredOutput, &output); err != nil {
-				t.Fatalf("decode output %s: %v", response.Result.StructuredOutput, err)
-			}
-			if output.Status != "created" || output.Activity == nil || output.Activity.ID != "activity-1" || output.Reminder == nil || output.Reminder.ID != mcpReminderID {
-				t.Fatalf("output = %+v", output)
-			}
-			if output.Activity.SpaceID != mcpSpaceID || output.Reminder.SpaceID != output.Activity.SpaceID || activityService.createInput.Space != output.Activity.SpaceID || reminderService.createInput.Space != output.Activity.SpaceID {
-				t.Fatalf("activity/reminder spaces = activity:%q activity input:%q reminder:%q reminder input:%q", output.Activity.SpaceID, activityService.createInput.Space, output.Reminder.SpaceID, reminderService.createInput.Space)
-			}
-			if got, err := time.Parse(time.RFC3339Nano, output.Reminder.ScheduledAt); err != nil || !got.Equal(tt.wantTime) {
-				t.Fatalf("reminder scheduled_at = %q, want %s (parse error %v)", output.Reminder.ScheduledAt, tt.wantTime, err)
-			}
-			if reminderService.createInput.AssigneeMemberID == nil && tt.wantAssignee != "" || reminderService.createInput.AssigneeMemberID != nil && *reminderService.createInput.AssigneeMemberID != tt.wantAssignee {
-				t.Fatalf("reminder assignee = %v, want %q", reminderService.createInput.AssigneeMemberID, tt.wantAssignee)
-			}
-			if activityService.createCalls != 1 || reminderService.createCalls != 1 {
-				t.Fatalf("service calls activity=%d reminder=%d, want one each", activityService.createCalls, reminderService.createCalls)
-			}
-			if reminderService.createInput.DeliveryProvider != "whatsapp" || reminderService.createInput.DeliveryTarget != "120363@g.us" || resolver.profileID != identity.ExternalID {
-				t.Fatalf("trusted group identity not forwarded: reminder input=%+v resolved profile=%q", reminderService.createInput, resolver.profileID)
-			}
+			assertActivityCreatedWithReminder(t, tt.name, tt.reminder, tt.wantTime, tt.wantAssignee)
 		})
+	}
+}
+
+func assertActivityCreatedWithReminder(t *testing.T, name string, reminder map[string]any, wantTime time.Time, wantAssignee string) {
+	t.Helper()
+	activityService := &mcpActivityServiceStub{created: &domainactivity.Activity{
+		ID: "activity-1", SpaceID: mcpSpaceID, Kind: "feeding", Note: "15 minutes",
+	}}
+	reminderService := &reminderToolServiceStub{}
+	resolver := activityReminderResolver()
+	server := activityReminderHTTPServer(t, resolver, activityService, reminderService, "identity-secret")
+
+	identity := newSignedIdentityEnvelope("identity-secret", time.Now())
+	identity.Nonce = "activity-reminder-" + strings.ReplaceAll(name, " ", "-")
+	identity.ChatID = "120363@g.us"
+	identity.ChatType = "group"
+	identity.Signature = signIdentityEnvelope("identity-secret", identity)
+	arguments := activityReminderArguments(reminder)
+	arguments[identityArgumentName] = identity
+	response := callActivityReminderTool(t, server.URL, arguments)
+	if response.Error != nil || response.Result == nil || response.Result.IsError {
+		t.Fatalf("activity_create_with_reminder response = %+v", response)
+	}
+
+	output := decodeActivityReminderOutput(t, response)
+	assertActivityReminderOutput(t, output, activityService, reminderService)
+	assertActivityReminderSchedule(t, output, reminderService, wantTime, wantAssignee)
+	if activityService.createCalls != 1 || reminderService.createCalls != 1 {
+		t.Fatalf("service calls activity=%d reminder=%d, want one each", activityService.createCalls, reminderService.createCalls)
+	}
+	if reminderService.createInput.DeliveryProvider != "whatsapp" || reminderService.createInput.DeliveryTarget != "120363@g.us" || resolver.profileID != identity.ExternalID {
+		t.Fatalf("trusted group identity not forwarded: reminder input=%+v resolved profile=%q", reminderService.createInput, resolver.profileID)
+	}
+}
+
+type activityReminderOutputView struct {
+	Status   string                   `json:"status"`
+	Activity *domainactivity.Activity `json:"activity"`
+	Reminder *ReminderOutput          `json:"reminder"`
+}
+
+func decodeActivityReminderOutput(t *testing.T, response mcpServerResponse) activityReminderOutputView {
+	t.Helper()
+	var output activityReminderOutputView
+	if err := json.Unmarshal(response.Result.StructuredOutput, &output); err != nil {
+		t.Fatalf("decode output %s: %v", response.Result.StructuredOutput, err)
+	}
+	return output
+}
+
+func assertActivityReminderOutput(t *testing.T, output activityReminderOutputView, activityService *mcpActivityServiceStub, reminderService *reminderToolServiceStub) {
+	t.Helper()
+	if output.Status != "created" || output.Activity == nil || output.Activity.ID != "activity-1" || output.Reminder == nil || output.Reminder.ID != mcpReminderID {
+		t.Fatalf("output = %+v", output)
+	}
+	if output.Activity.SpaceID != mcpSpaceID || output.Reminder.SpaceID != output.Activity.SpaceID || activityService.createInput.Space != output.Activity.SpaceID || reminderService.createInput.Space != output.Activity.SpaceID {
+		t.Fatalf("activity/reminder spaces = activity:%q activity input:%q reminder:%q reminder input:%q", output.Activity.SpaceID, activityService.createInput.Space, output.Reminder.SpaceID, reminderService.createInput.Space)
+	}
+}
+
+func assertActivityReminderSchedule(t *testing.T, output activityReminderOutputView, reminderService *reminderToolServiceStub, wantTime time.Time, wantAssignee string) {
+	t.Helper()
+	if got, err := time.Parse(time.RFC3339Nano, output.Reminder.ScheduledAt); err != nil || !got.Equal(wantTime) {
+		t.Fatalf("reminder scheduled_at = %q, want %s (parse error %v)", output.Reminder.ScheduledAt, wantTime, err)
+	}
+	if reminderService.createInput.AssigneeMemberID == nil && wantAssignee != "" || reminderService.createInput.AssigneeMemberID != nil && *reminderService.createInput.AssigneeMemberID != wantAssignee {
+		t.Fatalf("reminder assignee = %v, want %q", reminderService.createInput.AssigneeMemberID, wantAssignee)
 	}
 }
 

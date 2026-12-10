@@ -77,39 +77,12 @@ func (s *service) CreateReplacing(ctx context.Context, actor domainidentity.Acto
 		s.writeAudit(ctx, event)
 	}()
 
-	if strings.TrimSpace(input.Title) == "" {
-		return domainreminder.ReplaceResult{}, &authorization.ValidationError{Field: "title", Reason: requiredReason}
-	}
-	if input.ScheduledAt.IsZero() {
-		return domainreminder.ReplaceResult{}, &authorization.ValidationError{Field: "scheduled_at", Reason: requiredReason}
-	}
-	deliveryProvider := strings.ToLower(strings.TrimSpace(input.DeliveryProvider))
-	deliveryTarget := strings.TrimSpace(input.DeliveryTarget)
-	if (deliveryProvider == "") != (deliveryTarget == "") {
-		return domainreminder.ReplaceResult{}, &authorization.ValidationError{Field: "delivery_target", Reason: "provider and target are required together"}
-	}
-	replaceKey, keyErr := domainreminder.NormalizeReplaceKey(input.ReplaceKey)
-	if keyErr != nil {
-		return domainreminder.ReplaceResult{}, &authorization.ValidationError{Field: "replace_key", Reason: "must be at most 128 characters"}
-	}
-
-	if err := s.authorize.Authorize(ctx, actor, createPermission, domainauthorization.Resource{SpaceID: spaceID}); err != nil {
-		return domainreminder.ReplaceResult{}, err
-	}
-
-	members, err := s.spaces.ListActiveMembers(ctx, spaceID)
+	deliveryProvider, deliveryTarget, replaceKey, err := validateCreateInput(input)
 	if err != nil {
 		return domainreminder.ReplaceResult{}, err
 	}
-	if !hasMember(members, actor.MemberID, actor.UserID) {
-		return domainreminder.ReplaceResult{}, authorization.ErrNotFound
-	}
-	if input.AssigneeMemberID != nil {
-		assigneeID := strings.TrimSpace(*input.AssigneeMemberID)
-		if !hasMemberID(members, assigneeID) {
-			return domainreminder.ReplaceResult{}, authorization.ErrNotFound
-		}
-		input.AssigneeMemberID = &assigneeID
+	if input.AssigneeMemberID, err = s.authorizeCreateMembers(ctx, actor, spaceID, input.AssigneeMemberID); err != nil {
+		return domainreminder.ReplaceResult{}, err
 	}
 
 	created := &domainreminder.Reminder{
@@ -132,7 +105,58 @@ func (s *service) CreateReplacing(ctx context.Context, actor domainidentity.Acto
 		}
 		return domainreminder.ReplaceResult{}, err
 	}
-	// The repository returns pre-update copies; reflect the cancellation and completion so callers see the stored state.
+	markReplacedAndCompleted(&result, now)
+	s.recordCreateReplacing(ctx, actor, result, created, replaceKey)
+	return result, nil
+}
+
+// validateCreateInput checks the required fields and returns the normalized
+// delivery provider, target and replace key.
+func validateCreateInput(input dto.ReminderCreateInput) (provider, target string, replaceKey *string, err error) {
+	if strings.TrimSpace(input.Title) == "" {
+		return "", "", nil, &authorization.ValidationError{Field: "title", Reason: requiredReason}
+	}
+	if input.ScheduledAt.IsZero() {
+		return "", "", nil, &authorization.ValidationError{Field: "scheduled_at", Reason: requiredReason}
+	}
+	provider = strings.ToLower(strings.TrimSpace(input.DeliveryProvider))
+	target = strings.TrimSpace(input.DeliveryTarget)
+	if (provider == "") != (target == "") {
+		return "", "", nil, &authorization.ValidationError{Field: "delivery_target", Reason: "provider and target are required together"}
+	}
+	replaceKey, keyErr := domainreminder.NormalizeReplaceKey(input.ReplaceKey)
+	if keyErr != nil {
+		return "", "", nil, &authorization.ValidationError{Field: "replace_key", Reason: "must be at most 128 characters"}
+	}
+	return provider, target, replaceKey, nil
+}
+
+// authorizeCreateMembers checks create permission and membership, and returns
+// the trimmed assignee id when one was given.
+func (s *service) authorizeCreateMembers(ctx context.Context, actor domainidentity.ActorContext, spaceID string, assignee *string) (*string, error) {
+	if err := s.authorize.Authorize(ctx, actor, createPermission, domainauthorization.Resource{SpaceID: spaceID}); err != nil {
+		return nil, err
+	}
+	members, err := s.spaces.ListActiveMembers(ctx, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasMember(members, actor.MemberID, actor.UserID) {
+		return nil, authorization.ErrNotFound
+	}
+	if assignee == nil {
+		return nil, nil
+	}
+	assigneeID := strings.TrimSpace(*assignee)
+	if !hasMemberID(members, assigneeID) {
+		return nil, authorization.ErrNotFound
+	}
+	return &assigneeID, nil
+}
+
+// markReplacedAndCompleted reflects the cancellation and completion on the
+// pre-update copies the repository returns, so callers see the stored state.
+func markReplacedAndCompleted(result *domainreminder.ReplaceResult, now time.Time) {
 	for i := range result.Replaced {
 		result.Replaced[i].Status = domainreminder.StatusCancelled
 		result.Replaced[i].UpdatedAt = now
@@ -146,6 +170,11 @@ func (s *service) CreateReplacing(ctx context.Context, actor domainidentity.Acto
 		result.Completed[i].CompletedAt = &completedAt
 		result.Completed[i].UpdatedAt = now
 	}
+}
+
+// recordCreateReplacing updates the index and audits the create, the replaced
+// reminders and the superseded ones.
+func (s *service) recordCreateReplacing(ctx context.Context, actor domainidentity.ActorContext, result domainreminder.ReplaceResult, created *domainreminder.Reminder, replaceKey *string) {
 	if result.Outcome != domainreminder.ReplaceOutcomeKeptExisting {
 		s.indexReminder(ctx, result.Reminder)
 	}
@@ -160,26 +189,22 @@ func (s *service) CreateReplacing(ctx context.Context, actor domainidentity.Acto
 		s.writeAudit(ctx, auditEvent(actor, domainaudit.ActionCreate, resource.SpaceID, resource.ID, resource.CreatedByMemberID, domainaudit.StatusSuccess, nil))
 	}
 	for _, replaced := range result.Replaced {
-		metadata := map[string]any{"reason": "replaced"}
-		if result.Reminder != nil {
-			metadata["replaced_by_reminder_id"] = result.Reminder.ID
-		}
-		if replaceKey != nil {
-			metadata["replace_key"] = *replaceKey
-		}
-		s.writeAudit(ctx, auditEvent(actor, domainaudit.ActionDelete, replaced.SpaceID, replaced.ID, replaced.CreatedByMemberID, domainaudit.StatusSuccess, metadata))
+		s.writeAudit(ctx, auditEvent(actor, domainaudit.ActionDelete, replaced.SpaceID, replaced.ID, replaced.CreatedByMemberID, domainaudit.StatusSuccess, replaceMetadata("replaced", "replaced_by_reminder_id", result.Reminder, replaceKey)))
 	}
 	for _, completed := range result.Completed {
-		metadata := map[string]any{"reason": "superseded"}
-		if result.Reminder != nil {
-			metadata["superseded_by_reminder_id"] = result.Reminder.ID
-		}
-		if replaceKey != nil {
-			metadata["replace_key"] = *replaceKey
-		}
-		s.writeAudit(ctx, auditEvent(actor, domainaudit.ActionUpdate, completed.SpaceID, completed.ID, completed.CreatedByMemberID, domainaudit.StatusSuccess, metadata))
+		s.writeAudit(ctx, auditEvent(actor, domainaudit.ActionUpdate, completed.SpaceID, completed.ID, completed.CreatedByMemberID, domainaudit.StatusSuccess, replaceMetadata("superseded", "superseded_by_reminder_id", result.Reminder, replaceKey)))
 	}
-	return result, nil
+}
+
+func replaceMetadata(reason, byKey string, by *domainreminder.Reminder, replaceKey *string) map[string]any {
+	metadata := map[string]any{"reason": reason}
+	if by != nil {
+		metadata[byKey] = by.ID
+	}
+	if replaceKey != nil {
+		metadata["replace_key"] = *replaceKey
+	}
+	return metadata
 }
 
 func (s *service) List(ctx context.Context, actor domainidentity.ActorContext, input dto.ReminderListInput) (result []domainreminder.Reminder, err error) {

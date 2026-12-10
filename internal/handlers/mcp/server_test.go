@@ -497,29 +497,34 @@ func TestHTTPHandlerProtectedSpaceToolMapsSuccessForbiddenAndNotFound(t *testing
 				"name": "space_get_members", "arguments": map[string]any{"space": spaceID},
 			})
 			if tt.err == nil {
-				if response.Error != nil || response.Result == nil || response.Result.IsError || len(response.Result.StructuredOutput) == 0 {
-					t.Fatalf("success response = %+v", response)
-				}
-				if resolver.resolveCall != 1 || resolver.profileID != "profile" || resolver.channel != "whatsapp" {
-					t.Fatalf("resolver identity = calls:%d profile:%q channel:%q, want one trusted profile call", resolver.resolveCall, resolver.profileID, resolver.channel)
-				}
-				if service.membersCalls != 1 || service.membersUser != "user-1" || service.membersSpace != spaceID {
-					t.Fatalf("space service args = calls:%d user:%q space:%q, want one call for trusted user and selected Space", service.membersCalls, service.membersUser, service.membersSpace)
-				}
-				var payload struct {
-					Members []MembershipOutput `json:"members"`
-				}
-				if err := json.Unmarshal(response.Result.StructuredOutput, &payload); err != nil {
-					t.Fatalf("decode success structured output: %v", err)
-				}
-				if len(payload.Members) != 1 || payload.Members[0] != expectedOutput {
-					t.Fatalf("success payload = %+v, want %+v", payload.Members, []MembershipOutput{expectedOutput})
-				}
+				assertProtectedSpaceSuccess(t, response, resolver, service, spaceID, expectedOutput)
 				return
 			}
 			if response.Error != nil || response.Result == nil || !response.Result.IsError || len(response.Result.Content) == 0 || !strings.Contains(response.Result.Content[0].Text, tt.want) {
 				t.Fatalf("%s response = %+v", tt.name, response)
 			}
 		})
+	}
+}
+
+func assertProtectedSpaceSuccess(t *testing.T, response mcpServerResponse, resolver *resolverStub, service *mcpSpaceServiceStub, spaceID string, expectedOutput MembershipOutput) {
+	t.Helper()
+	if response.Error != nil || response.Result == nil || response.Result.IsError || len(response.Result.StructuredOutput) == 0 {
+		t.Fatalf("success response = %+v", response)
+	}
+	if resolver.resolveCall != 1 || resolver.profileID != "profile" || resolver.channel != "whatsapp" {
+		t.Fatalf("resolver identity = calls:%d profile:%q channel:%q, want one trusted profile call", resolver.resolveCall, resolver.profileID, resolver.channel)
+	}
+	if service.membersCalls != 1 || service.membersUser != "user-1" || service.membersSpace != spaceID {
+		t.Fatalf("space service args = calls:%d user:%q space:%q, want one call for trusted user and selected Space", service.membersCalls, service.membersUser, service.membersSpace)
+	}
+	var payload struct {
+		Members []MembershipOutput `json:"members"`
+	}
+	if err := json.Unmarshal(response.Result.StructuredOutput, &payload); err != nil {
+		t.Fatalf("decode success structured output: %v", err)
+	}
+	if len(payload.Members) != 1 || payload.Members[0] != expectedOutput {
+		t.Fatalf("success payload = %+v, want %+v", payload.Members, []MembershipOutput{expectedOutput})
 	}
 }

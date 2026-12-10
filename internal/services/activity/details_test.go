@@ -175,27 +175,7 @@ func TestCreateFeedingWithLeftoverInOneCall(t *testing.T) {
 		{name: "finished", details: map[string]any{"volume_ml": 60, "outcome": "finished"}, want: domainactivity.Details{"volume_ml": 60, "outcome": "finished", "expired_ml": 0}},
 		{name: "expired", details: map[string]any{"volume_ml": float64(60), "outcome": "expired", "expired_ml": float64(30)}, want: domainactivity.Details{"volume_ml": 60, "outcome": "expired", "expired_ml": 30}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, spaces, audit := ownerSetup(nil)
-			service := activityService(repo, spaces, audit)
-			if _, err := service.Create(context.Background(), ownerActor("activities:create"), dto.ActivityCreateInput{
-				Kind: "feeding", Subject: "Aisha", OccurredAt: at, Details: tc.details,
-			}); err != nil {
-				t.Fatalf("create: %v", err)
-			}
-			got := repo.created.Details
-			if got["leftover_reported_at"] != stamp {
-				t.Fatalf("leftover_reported_at = %v, want %s", got["leftover_reported_at"], stamp)
-			}
-			for key, want := range tc.want {
-				if !sameNumberOrString(got[key], want) {
-					t.Fatalf("details[%s] = %v, want %v (%+v)", key, got[key], want, got)
-				}
-			}
-			if repo.created.Note != domainactivity.FeedingNote("Aisha", got) {
-				t.Fatalf("note = %q, want generated", repo.created.Note)
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { checkFeedingCreateAccepted(t, at, stamp, tc.details, tc.want) })
 	}
 
 	for _, tc := range []struct {
@@ -209,17 +189,43 @@ func TestCreateFeedingWithLeftoverInOneCall(t *testing.T) {
 		{name: "leftover without volume", details: map[string]any{"leftover_ml": 20}, field: "details.volume_ml"},
 		{name: "client reported_at", details: map[string]any{"volume_ml": 60, "leftover_ml": 20, "leftover_reported_at": stamp}, field: "details.leftover_reported_at"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, spaces, audit := ownerSetup(nil)
-			service := activityService(repo, spaces, audit)
-			_, err := service.Create(context.Background(), ownerActor("activities:create"), dto.ActivityCreateInput{
-				Kind: "feeding", OccurredAt: at, Details: tc.details,
-			})
-			requireValidation(t, err, tc.field)
-			if repo.created != nil {
-				t.Fatal("invalid feeding was persisted")
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { checkFeedingCreateRejected(t, at, tc.details, tc.field) })
+	}
+}
+
+func checkFeedingCreateAccepted(t *testing.T, at time.Time, stamp string, details map[string]any, want domainactivity.Details) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	service := activityService(repo, spaces, audit)
+	if _, err := service.Create(context.Background(), ownerActor("activities:create"), dto.ActivityCreateInput{
+		Kind: "feeding", Subject: "Aisha", OccurredAt: at, Details: details,
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got := repo.created.Details
+	if got["leftover_reported_at"] != stamp {
+		t.Fatalf("leftover_reported_at = %v, want %s", got["leftover_reported_at"], stamp)
+	}
+	for key, w := range want {
+		if !sameNumberOrString(got[key], w) {
+			t.Fatalf("details[%s] = %v, want %v (%+v)", key, got[key], w, got)
+		}
+	}
+	if repo.created.Note != domainactivity.FeedingNote("Aisha", got) {
+		t.Fatalf("note = %q, want generated", repo.created.Note)
+	}
+}
+
+func checkFeedingCreateRejected(t *testing.T, at time.Time, details map[string]any, field string) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	service := activityService(repo, spaces, audit)
+	_, err := service.Create(context.Background(), ownerActor("activities:create"), dto.ActivityCreateInput{
+		Kind: "feeding", OccurredAt: at, Details: details,
+	})
+	requireValidation(t, err, field)
+	if repo.created != nil {
+		t.Fatal("invalid feeding was persisted")
 	}
 }
 
@@ -352,107 +358,125 @@ func feedingInput() dto.FeedingLeftoverInput {
 func TestReportFeedingLeftoverAuthorizesAndAudits(t *testing.T) {
 	feeding := domainactivity.Activity{ID: testFeeding, SpaceID: testSpace, CreatedByMemberID: "member-1", Kind: "feeding", Details: domainactivity.Details{"volume_ml": 60}}
 
-	t.Run("success", func(t *testing.T) {
-		repo, spaces, audit := ownerSetup(nil)
-		updated := feeding
-		updated.Details = domainactivity.Details{"volume_ml": 60, "leftover_ml": 30}
-		repo.reportTarget = &feeding
-		repo.reportResult = &domainactivity.FeedingReportResult{Activity: updated, Previous: domainactivity.Details{"volume_ml": 60}, Changed: true}
-		service := activityService(repo, spaces, audit)
-		input := feedingInput()
-		input.Outcome = " finished "
-		before := time.Now().UTC()
+	t.Run("success", func(t *testing.T) { checkReportLeftoverSuccess(t, feeding) })
 
-		got, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
-		if err != nil {
-			t.Fatalf("report: %v", err)
-		}
-		if got == nil || got.Activity.ID != testFeeding || !got.Changed {
-			t.Fatalf("result = %+v", got)
-		}
-		req := repo.reportReq
-		if req.SpaceID != testSpace || !req.Selector.MessageAt.Equal(input.MessageAt) || !req.ReportedAt.Equal(input.MessageAt) || req.ReportedAt.Location() != time.UTC {
-			t.Fatalf("request = %+v", req)
-		}
-		if req.Now.Before(before) || req.Now.Location() != time.UTC || req.CanMutate == nil || req.Report.LeftoverML == nil || *req.Report.LeftoverML != 30 || req.Report.Outcome != "finished" {
-			t.Fatalf("request = %+v", req)
-		}
-		last := audit.events[len(audit.events)-1]
-		if last.Action != domainaudit.ActionUpdate || last.Status != domainaudit.StatusSuccess || last.ResourceID != testFeeding {
-			t.Fatalf("audit = %+v", last)
-		}
-		if prev, ok := last.Metadata["previous_details"].(domainactivity.Details); !ok || prev["volume_ml"] != 60 || last.Metadata["changed"] != true {
-			t.Fatalf("audit metadata = %+v", last.Metadata)
-		}
-	})
+	t.Run("viewer without permission", func(t *testing.T) { checkReportLeftoverViewerWithoutPermission(t, feeding) })
 
-	t.Run("viewer without permission", func(t *testing.T) {
-		repo, spaces, audit := ownerSetup(nil)
-		spaces.members[0].RoleName = "space_viewer"
-		service := activityService(repo, spaces, audit)
-		actor := activityActor(testSpace, "member-1", "activities:list")
-		_, err := service.ReportFeedingLeftover(context.Background(), actor, feedingInput())
-		if !errors.Is(err, authorization.ErrForbidden) || repo.reportCalls != 0 {
-			t.Fatalf("error = %v calls = %d, want forbidden before repository", err, repo.reportCalls)
-		}
-		if last := audit.events[len(audit.events)-1]; last.Action != domainaudit.ActionUpdate || last.ErrorMessage != "forbidden" {
-			t.Fatalf("audit = %+v", last)
-		}
-	})
+	t.Run("viewer role cannot mutate", func(t *testing.T) { checkReportLeftoverViewerRoleCannotMutate(t, feeding) })
 
-	t.Run("viewer role cannot mutate", func(t *testing.T) {
-		repo, spaces, audit := ownerSetup(nil)
-		spaces.members[0].RoleName = "space_viewer"
-		repo.reportTarget = &feeding
-		repo.reportResult = &domainactivity.FeedingReportResult{Activity: feeding}
-		service := activityService(repo, spaces, audit)
-		_, err := service.ReportFeedingLeftover(context.Background(), activityActor(testSpace, "member-1", "activities:update"), feedingInput())
-		if !errors.Is(err, authorization.ErrForbidden) {
-			t.Fatalf("error = %v, want forbidden", err)
-		}
-	})
+	t.Run("member on another member's feeding", func(t *testing.T) { checkReportLeftoverMemberOnOthersFeeding(t, feeding) })
 
-	t.Run("member on another member's feeding", func(t *testing.T) {
-		repo, spaces, audit := ownerSetup(nil)
-		spaces.members[0].RoleName = "space_member"
-		other := feeding
-		other.CreatedByMemberID = "member-2"
-		repo.reportTarget = &other
-		repo.reportResult = &domainactivity.FeedingReportResult{Activity: other}
-		service := activityService(repo, spaces, audit)
-		_, err := service.ReportFeedingLeftover(context.Background(), activityActor(testSpace, "member-1", "activities:update"), feedingInput())
-		if !errors.Is(err, authorization.ErrForbidden) {
-			t.Fatalf("error = %v, want forbidden", err)
-		}
-	})
+	t.Run("space editor can report another member's feeding", func(t *testing.T) { checkReportLeftoverEditorOnOthersFeeding(t, feeding) })
 
-	t.Run("space editor can report another member's feeding", func(t *testing.T) {
-		repo, spaces, audit := ownerSetup(nil)
-		spaces.members[0].RoleName = testSpaceEditorRole
-		other := feeding
-		other.CreatedByMemberID = "member-2"
-		repo.reportTarget = &other
-		repo.reportResult = &domainactivity.FeedingReportResult{Activity: other, Changed: true}
-		service := activityService(repo, spaces, audit)
+	t.Run("non-member", func(t *testing.T) { checkReportLeftoverNonMember(t, feeding) })
+}
 
-		got, err := service.ReportFeedingLeftover(context.Background(), activityActor(testSpace, "member-1", "activities:update"), feedingInput())
-		if err != nil {
-			t.Fatalf("report another member's feeding: %v", err)
-		}
-		if got == nil || !got.Changed || repo.reportCalls != 1 {
-			t.Fatalf("result = %+v, report calls = %d", got, repo.reportCalls)
-		}
-	})
+func checkReportLeftoverSuccess(t *testing.T, feeding domainactivity.Activity) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	updated := feeding
+	updated.Details = domainactivity.Details{"volume_ml": 60, "leftover_ml": 30}
+	repo.reportTarget = &feeding
+	repo.reportResult = &domainactivity.FeedingReportResult{Activity: updated, Previous: domainactivity.Details{"volume_ml": 60}, Changed: true}
+	service := activityService(repo, spaces, audit)
+	input := feedingInput()
+	input.Outcome = " finished "
+	before := time.Now().UTC()
 
-	t.Run("non-member", func(t *testing.T) {
-		repo, spaces, audit := ownerSetup(nil)
-		spaces.members[0].SpaceID = "space-2"
-		service := activityService(repo, spaces, audit)
-		_, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), feedingInput())
-		if !errors.Is(err, authorization.ErrNotFound) || repo.reportCalls != 0 {
-			t.Fatalf("error = %v calls = %d, want not found", err, repo.reportCalls)
-		}
-	})
+	got, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	if got == nil || got.Activity.ID != testFeeding || !got.Changed {
+		t.Fatalf("result = %+v", got)
+	}
+	req := repo.reportReq
+	if req.SpaceID != testSpace || !req.Selector.MessageAt.Equal(input.MessageAt) || !req.ReportedAt.Equal(input.MessageAt) || req.ReportedAt.Location() != time.UTC {
+		t.Fatalf("request = %+v", req)
+	}
+	if req.Now.Before(before) || req.Now.Location() != time.UTC || req.CanMutate == nil || req.Report.LeftoverML == nil || *req.Report.LeftoverML != 30 || req.Report.Outcome != "finished" {
+		t.Fatalf("request = %+v", req)
+	}
+	last := audit.events[len(audit.events)-1]
+	if last.Action != domainaudit.ActionUpdate || last.Status != domainaudit.StatusSuccess || last.ResourceID != testFeeding {
+		t.Fatalf("audit = %+v", last)
+	}
+	if prev, ok := last.Metadata["previous_details"].(domainactivity.Details); !ok || prev["volume_ml"] != 60 || last.Metadata["changed"] != true {
+		t.Fatalf("audit metadata = %+v", last.Metadata)
+	}
+}
+
+func checkReportLeftoverViewerWithoutPermission(t *testing.T, feeding domainactivity.Activity) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	spaces.members[0].RoleName = "space_viewer"
+	service := activityService(repo, spaces, audit)
+	actor := activityActor(testSpace, "member-1", "activities:list")
+	_, err := service.ReportFeedingLeftover(context.Background(), actor, feedingInput())
+	if !errors.Is(err, authorization.ErrForbidden) || repo.reportCalls != 0 {
+		t.Fatalf("error = %v calls = %d, want forbidden before repository", err, repo.reportCalls)
+	}
+	if last := audit.events[len(audit.events)-1]; last.Action != domainaudit.ActionUpdate || last.ErrorMessage != "forbidden" {
+		t.Fatalf("audit = %+v", last)
+	}
+}
+
+func checkReportLeftoverViewerRoleCannotMutate(t *testing.T, feeding domainactivity.Activity) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	spaces.members[0].RoleName = "space_viewer"
+	repo.reportTarget = &feeding
+	repo.reportResult = &domainactivity.FeedingReportResult{Activity: feeding}
+	service := activityService(repo, spaces, audit)
+	_, err := service.ReportFeedingLeftover(context.Background(), activityActor(testSpace, "member-1", "activities:update"), feedingInput())
+	if !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("error = %v, want forbidden", err)
+	}
+}
+
+func checkReportLeftoverMemberOnOthersFeeding(t *testing.T, feeding domainactivity.Activity) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	spaces.members[0].RoleName = "space_member"
+	other := feeding
+	other.CreatedByMemberID = "member-2"
+	repo.reportTarget = &other
+	repo.reportResult = &domainactivity.FeedingReportResult{Activity: other}
+	service := activityService(repo, spaces, audit)
+	_, err := service.ReportFeedingLeftover(context.Background(), activityActor(testSpace, "member-1", "activities:update"), feedingInput())
+	if !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("error = %v, want forbidden", err)
+	}
+}
+
+func checkReportLeftoverEditorOnOthersFeeding(t *testing.T, feeding domainactivity.Activity) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	spaces.members[0].RoleName = testSpaceEditorRole
+	other := feeding
+	other.CreatedByMemberID = "member-2"
+	repo.reportTarget = &other
+	repo.reportResult = &domainactivity.FeedingReportResult{Activity: other, Changed: true}
+	service := activityService(repo, spaces, audit)
+
+	got, err := service.ReportFeedingLeftover(context.Background(), activityActor(testSpace, "member-1", "activities:update"), feedingInput())
+	if err != nil {
+		t.Fatalf("report another member's feeding: %v", err)
+	}
+	if got == nil || !got.Changed || repo.reportCalls != 1 {
+		t.Fatalf("result = %+v, report calls = %d", got, repo.reportCalls)
+	}
+}
+
+func checkReportLeftoverNonMember(t *testing.T, feeding domainactivity.Activity) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	spaces.members[0].SpaceID = "space-2"
+	service := activityService(repo, spaces, audit)
+	_, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), feedingInput())
+	if !errors.Is(err, authorization.ErrNotFound) || repo.reportCalls != 0 {
+		t.Fatalf("error = %v calls = %d, want not found", err, repo.reportCalls)
+	}
 }
 
 func TestReportFeedingLeftoverSummarizesFeedingDay(t *testing.T) {
@@ -482,35 +506,38 @@ func TestReportFeedingLeftoverSummarizesFeedingDay(t *testing.T) {
 		}},
 		{name: "list error", listErr: errors.New("db down")},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, spaces, audit := ownerSetup(nil)
-			repo.reportTarget = &feeding
-			repo.reportResult = &domainactivity.FeedingReportResult{Activity: feeding, Changed: true}
-			repo.listed = []domainactivity.Activity{feeding, pending}
-			repo.listErr = tc.listErr
-			service := activityService(repo, spaces, audit)
+		t.Run(tc.name, func(t *testing.T) { checkFeedingDaySummary(t, input, feeding, pending, tc.listErr, tc.want) })
+	}
+}
 
-			got, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
-			if err != nil || got == nil {
-				t.Fatalf("report = %+v, err = %v", got, err)
-			}
-			filter := repo.filter
-			if filter.SpaceID != testSpace || filter.Kind != "feeding" || filter.Search != "" || filter.Limit != 0 ||
-				filter.From == nil || filter.From.Format(time.RFC3339Nano) != "2026-12-03T00:00:00+07:00" ||
-				filter.To == nil || filter.To.Format(time.RFC3339Nano) != "2026-12-03T23:59:59.999999999+07:00" {
-				t.Fatalf("list filter = %+v", filter)
-			}
-			// Compare as the MCP client sees it: equal instants with the same offset.
-			gotJSON, _ := json.Marshal(got.DaySummary)
-			wantJSON, _ := json.Marshal(tc.want)
-			if string(gotJSON) != string(wantJSON) {
-				t.Fatalf("day summary = %s, want %s", gotJSON, wantJSON)
-			}
-			if len(audit.events) != 1 || audit.events[0].Status != domainaudit.StatusSuccess ||
-				audit.events[0].Action != domainaudit.ActionUpdate || audit.events[0].ResourceID != testFeeding {
-				t.Fatalf("audit = %+v", audit.events)
-			}
-		})
+func checkFeedingDaySummary(t *testing.T, input dto.FeedingLeftoverInput, feeding, pending domainactivity.Activity, listErr error, want *domainactivity.FeedingDaySummary) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	repo.reportTarget = &feeding
+	repo.reportResult = &domainactivity.FeedingReportResult{Activity: feeding, Changed: true}
+	repo.listed = []domainactivity.Activity{feeding, pending}
+	repo.listErr = listErr
+	service := activityService(repo, spaces, audit)
+
+	got, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
+	if err != nil || got == nil {
+		t.Fatalf("report = %+v, err = %v", got, err)
+	}
+	filter := repo.filter
+	if filter.SpaceID != testSpace || filter.Kind != "feeding" || filter.Search != "" || filter.Limit != 0 ||
+		filter.From == nil || filter.From.Format(time.RFC3339Nano) != "2026-12-03T00:00:00+07:00" ||
+		filter.To == nil || filter.To.Format(time.RFC3339Nano) != "2026-12-03T23:59:59.999999999+07:00" {
+		t.Fatalf("list filter = %+v", filter)
+	}
+	// Compare as the MCP client sees it: equal instants with the same offset.
+	gotJSON, _ := json.Marshal(got.DaySummary)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("day summary = %s, want %s", gotJSON, wantJSON)
+	}
+	if len(audit.events) != 1 || audit.events[0].Status != domainaudit.StatusSuccess ||
+		audit.events[0].Action != domainaudit.ActionUpdate || audit.events[0].ResourceID != testFeeding {
+		t.Fatalf("audit = %+v", audit.events)
 	}
 }
 
@@ -572,17 +599,7 @@ func TestReportFeedingLeftoverValidatesInput(t *testing.T) {
 			in.FeedingTime = at(domainactivity.FeedingTimeTolerance + time.Minute)
 		}, field: "feeding_time"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, spaces, audit := ownerSetup(nil)
-			service := activityService(repo, spaces, audit)
-			input := feedingInput()
-			tc.mutate(&input)
-			_, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
-			requireValidation(t, err, tc.field)
-			if repo.reportCalls != 0 {
-				t.Fatal("invalid input reached the repository")
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { checkReportLeftoverInvalidInput(t, tc.mutate, tc.field) })
 	}
 
 	for _, tc := range []struct {
@@ -601,22 +618,37 @@ func TestReportFeedingLeftoverValidatesInput(t *testing.T) {
 			return in
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, spaces, audit := ownerSetup(nil)
-			repo.reportResult = &domainactivity.FeedingReportResult{Activity: domainactivity.Activity{ID: testFeeding}}
-			service := activityService(repo, spaces, audit)
-			input := tc.input()
-			if _, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input); err != nil {
-				t.Fatalf("report: %v", err)
-			}
-			sel := repo.reportReq.Selector
-			if input.FeedingTime != nil && (sel.FeedingTime == nil || !sel.FeedingTime.Equal(*input.FeedingTime)) {
-				t.Fatalf("selector = %+v", sel)
-			}
-			if input.FeedingID != "" && sel.FeedingID != testFeeding {
-				t.Fatalf("selector feeding id = %q", sel.FeedingID)
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { checkReportLeftoverSelector(t, tc.input()) })
+	}
+}
+
+func checkReportLeftoverInvalidInput(t *testing.T, mutate func(*dto.FeedingLeftoverInput), field string) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	service := activityService(repo, spaces, audit)
+	input := feedingInput()
+	mutate(&input)
+	_, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input)
+	requireValidation(t, err, field)
+	if repo.reportCalls != 0 {
+		t.Fatal("invalid input reached the repository")
+	}
+}
+
+func checkReportLeftoverSelector(t *testing.T, input dto.FeedingLeftoverInput) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(nil)
+	repo.reportResult = &domainactivity.FeedingReportResult{Activity: domainactivity.Activity{ID: testFeeding}}
+	service := activityService(repo, spaces, audit)
+	if _, err := service.ReportFeedingLeftover(context.Background(), ownerActor("activities:update"), input); err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	sel := repo.reportReq.Selector
+	if input.FeedingTime != nil && (sel.FeedingTime == nil || !sel.FeedingTime.Equal(*input.FeedingTime)) {
+		t.Fatalf("selector = %+v", sel)
+	}
+	if input.FeedingID != "" && sel.FeedingID != testFeeding {
+		t.Fatalf("selector feeding id = %q", sel.FeedingID)
 	}
 }
 
@@ -665,66 +697,82 @@ func TestReportFeedingLeftoverAuditsOnlyValidFeedingID(t *testing.T) {
 	}
 }
 
+func legacyFeedingActivity(at time.Time) *domainactivity.Activity {
+	return &domainactivity.Activity{ID: "activity-1", SpaceID: testSpace, CreatedByMemberID: "member-1", Kind: "feeding", OccurredAt: at,
+		Note: "Feeding Baby Zeia — volume 60 ml, sisa 20", Details: domainactivity.Details{}}
+}
+
+func updateFeedingActivity(t *testing.T, found *domainactivity.Activity, input dto.ActivityUpdateInput) (*domainactivity.Activity, *activityRepositoryStub) {
+	t.Helper()
+	repo, spaces, audit := ownerSetup(found)
+	got, err := activityService(repo, spaces, audit).Update(context.Background(), ownerActor("activities:update"), testSpace, "activity-1", input)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	return got, repo
+}
+
+// generatedFeedingRow is a feeding whose note was generated from its details.
+func generatedFeedingRow(at time.Time) *domainactivity.Activity {
+	row := legacyFeedingActivity(at)
+	row.Subject, row.Details = "Zeia", domainactivity.Details{"volume_ml": float64(60)}
+	row.Note = domainactivity.FeedingNote(row.Subject, row.Details)
+	return row
+}
+
 func TestUpdateFeedingRegeneratesOnlyGeneratedNotes(t *testing.T) {
 	at := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
-	legacy := func() *domainactivity.Activity {
-		return &domainactivity.Activity{ID: "activity-1", SpaceID: testSpace, CreatedByMemberID: "member-1", Kind: "feeding", OccurredAt: at,
-			Note: "Feeding Baby Zeia — volume 60 ml, sisa 20", Details: domainactivity.Details{}}
-	}
-	update := func(t *testing.T, found *domainactivity.Activity, input dto.ActivityUpdateInput) (*domainactivity.Activity, *activityRepositoryStub) {
-		t.Helper()
-		repo, spaces, audit := ownerSetup(found)
-		got, err := activityService(repo, spaces, audit).Update(context.Background(), ownerActor("activities:update"), testSpace, "activity-1", input)
-		if err != nil {
-			t.Fatalf("update: %v", err)
-		}
-		return got, repo
-	}
 
-	t.Run("legacy prose note survives a volume patch", func(t *testing.T) {
-		got, repo := update(t, legacy(), dto.ActivityUpdateInput{Details: map[string]any{"volume_ml": 60}})
-		if repo.update.Note != nil || got.Note != legacy().Note {
-			t.Fatalf("note = %v / %q, want prose kept", repo.update.Note, got.Note)
-		}
-	})
-	t.Run("caller note survives an occurred_at-only update", func(t *testing.T) {
-		row := legacy()
-		row.Details = domainactivity.Details{"volume_ml": float64(60)}
-		got, repo := update(t, row, dto.ActivityUpdateInput{OccurredAt: &at})
-		if repo.update.Note != nil || got.Note != row.Note {
-			t.Fatalf("note = %v / %q, want prose kept", repo.update.Note, got.Note)
-		}
-	})
-	t.Run("generated note follows a volume change", func(t *testing.T) {
-		row := legacy()
-		row.Subject, row.Details = "Zeia", domainactivity.Details{"volume_ml": float64(60)}
-		row.Note = domainactivity.FeedingNote(row.Subject, row.Details)
-		got, repo := update(t, row, dto.ActivityUpdateInput{Details: map[string]any{"volume_ml": 90}})
-		want := domainactivity.FeedingNote("Zeia", domainactivity.Details{"volume_ml": 90})
-		if repo.update.Note == nil || *repo.update.Note != want || got.Note != want {
-			t.Fatalf("note = %v / %q, want %q", repo.update.Note, got.Note, want)
-		}
-	})
-	t.Run("generated note drops a removed volume", func(t *testing.T) {
-		row := legacy()
-		row.Subject, row.Details = "Zeia", domainactivity.Details{"volume_ml": float64(60)}
-		row.Note = domainactivity.FeedingNote(row.Subject, row.Details)
-		got, repo := update(t, row, dto.ActivityUpdateInput{Details: map[string]any{"volume_ml": nil}})
-		want := domainactivity.FeedingNote("Zeia", domainactivity.Details{})
-		if repo.update.Note == nil || *repo.update.Note != want || got.Note != want || strings.Contains(got.Note, "volume") {
-			t.Fatalf("note = %v / %q, want %q", repo.update.Note, got.Note, want)
-		}
-	})
-	t.Run("caller note on update is kept", func(t *testing.T) {
-		row := legacy()
-		row.Subject, row.Details = "Zeia", domainactivity.Details{"volume_ml": float64(60)}
-		row.Note = domainactivity.FeedingNote(row.Subject, row.Details)
-		note := "minum di mobil"
-		got, repo := update(t, row, dto.ActivityUpdateInput{Note: &note, Details: map[string]any{"volume_ml": 90}})
-		if repo.update.Note == nil || *repo.update.Note != note || got.Note != note {
-			t.Fatalf("note = %v / %q, want caller note", repo.update.Note, got.Note)
-		}
-	})
+	t.Run("legacy prose note survives a volume patch", func(t *testing.T) { checkLegacyNoteSurvivesVolumePatch(t, at) })
+	t.Run("caller note survives an occurred_at-only update", func(t *testing.T) { checkCallerNoteSurvivesOccurredAtUpdate(t, at) })
+	t.Run("generated note follows a volume change", func(t *testing.T) { checkGeneratedNoteFollowsVolume(t, at) })
+	t.Run("generated note drops a removed volume", func(t *testing.T) { checkGeneratedNoteDropsRemovedVolume(t, at) })
+	t.Run("caller note on update is kept", func(t *testing.T) { checkCallerNoteOnUpdateKept(t, at) })
+}
+
+func checkLegacyNoteSurvivesVolumePatch(t *testing.T, at time.Time) {
+	t.Helper()
+	got, repo := updateFeedingActivity(t, legacyFeedingActivity(at), dto.ActivityUpdateInput{Details: map[string]any{"volume_ml": 60}})
+	if repo.update.Note != nil || got.Note != legacyFeedingActivity(at).Note {
+		t.Fatalf("note = %v / %q, want prose kept", repo.update.Note, got.Note)
+	}
+}
+
+func checkCallerNoteSurvivesOccurredAtUpdate(t *testing.T, at time.Time) {
+	t.Helper()
+	row := legacyFeedingActivity(at)
+	row.Details = domainactivity.Details{"volume_ml": float64(60)}
+	got, repo := updateFeedingActivity(t, row, dto.ActivityUpdateInput{OccurredAt: &at})
+	if repo.update.Note != nil || got.Note != row.Note {
+		t.Fatalf("note = %v / %q, want prose kept", repo.update.Note, got.Note)
+	}
+}
+
+func checkGeneratedNoteFollowsVolume(t *testing.T, at time.Time) {
+	t.Helper()
+	got, repo := updateFeedingActivity(t, generatedFeedingRow(at), dto.ActivityUpdateInput{Details: map[string]any{"volume_ml": 90}})
+	want := domainactivity.FeedingNote("Zeia", domainactivity.Details{"volume_ml": 90})
+	if repo.update.Note == nil || *repo.update.Note != want || got.Note != want {
+		t.Fatalf("note = %v / %q, want %q", repo.update.Note, got.Note, want)
+	}
+}
+
+func checkGeneratedNoteDropsRemovedVolume(t *testing.T, at time.Time) {
+	t.Helper()
+	got, repo := updateFeedingActivity(t, generatedFeedingRow(at), dto.ActivityUpdateInput{Details: map[string]any{"volume_ml": nil}})
+	want := domainactivity.FeedingNote("Zeia", domainactivity.Details{})
+	if repo.update.Note == nil || *repo.update.Note != want || got.Note != want || strings.Contains(got.Note, "volume") {
+		t.Fatalf("note = %v / %q, want %q", repo.update.Note, got.Note, want)
+	}
+}
+
+func checkCallerNoteOnUpdateKept(t *testing.T, at time.Time) {
+	t.Helper()
+	note := "minum di mobil"
+	got, repo := updateFeedingActivity(t, generatedFeedingRow(at), dto.ActivityUpdateInput{Note: &note, Details: map[string]any{"volume_ml": 90}})
+	if repo.update.Note == nil || *repo.update.Note != note || got.Note != note {
+		t.Fatalf("note = %v / %q, want caller note", repo.update.Note, got.Note)
+	}
 }
 
 func TestCreateFeedingStampsReportWithMessageTime(t *testing.T) {

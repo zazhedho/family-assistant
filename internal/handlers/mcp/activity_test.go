@@ -122,27 +122,32 @@ func TestActivityCreateUsesMessageTimeOnlyWhenEventTimeOmitted(t *testing.T) {
 		{name: "invalid explicit", occurredAt: "tomorrow", messageAt: messageAt, invalid: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			resolver := activityReminderResolver()
-			service := &mcpActivityServiceStub{created: &domainactivity.Activity{ID: "activity-1", SpaceID: mcpSpaceID}}
-			request, _ := ExternalRequestFromContext(mcpExternalContext())
-			request.MessageAt = scenario.messageAt
-			ctx := WithExternalRequest(context.Background(), request)
-			_, err := ActivityCreate(ctx, resolver, service, ActivityCreateInput{Kind: "note", Note: "event", OccurredAt: scenario.occurredAt})
-			if scenario.invalid {
-				var mapped *MCPError
-				if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.createCalls != 0 {
-					t.Fatalf("error = %v, calls = %d", err, service.createCalls)
-				}
-				return
-			}
-			if err != nil || service.createCalls != 1 || !service.createInput.OccurredAt.Equal(scenario.want) {
-				t.Fatalf("occurred_at = %s, want %s; error = %v", service.createInput.OccurredAt, scenario.want, err)
-			}
-			// The trusted message time is passed on even when the event time is explicit.
-			if !service.createInput.MessageAt.Equal(scenario.messageAt) {
-				t.Fatalf("message_at = %s, want %s", service.createInput.MessageAt, scenario.messageAt)
-			}
+			assertActivityCreateTimeScenario(t, scenario.occurredAt, scenario.messageAt, scenario.want, scenario.invalid)
 		})
+	}
+}
+
+func assertActivityCreateTimeScenario(t *testing.T, occurredAt string, messageAt, want time.Time, invalid bool) {
+	t.Helper()
+	resolver := activityReminderResolver()
+	service := &mcpActivityServiceStub{created: &domainactivity.Activity{ID: "activity-1", SpaceID: mcpSpaceID}}
+	request, _ := ExternalRequestFromContext(mcpExternalContext())
+	request.MessageAt = messageAt
+	ctx := WithExternalRequest(context.Background(), request)
+	_, err := ActivityCreate(ctx, resolver, service, ActivityCreateInput{Kind: "note", Note: "event", OccurredAt: occurredAt})
+	if invalid {
+		var mapped *MCPError
+		if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.createCalls != 0 {
+			t.Fatalf("error = %v, calls = %d", err, service.createCalls)
+		}
+		return
+	}
+	if err != nil || service.createCalls != 1 || !service.createInput.OccurredAt.Equal(want) {
+		t.Fatalf("occurred_at = %s, want %s; error = %v", service.createInput.OccurredAt, want, err)
+	}
+	// The trusted message time is passed on even when the event time is explicit.
+	if !service.createInput.MessageAt.Equal(messageAt) {
+		t.Fatalf("message_at = %s, want %s", service.createInput.MessageAt, messageAt)
 	}
 }
 
@@ -263,122 +268,162 @@ func TestFeedingLeftoverReportHandler(t *testing.T) {
 	messageAt := time.Date(2026, 11, 5, 3, 0, 0, 0, time.UTC)
 	ten := 10
 	t.Run("success and corrected flag", func(t *testing.T) {
-		for _, tt := range []struct {
-			name           string
-			previous, next domainactivity.Details
-			changed        bool
-			want           bool
-		}{
-			{"first report", domainactivity.Details{"volume_ml": 100}, domainactivity.Details{"volume_ml": 100, "leftover_ml": 10}, true, false},
-			{"overwrite", domainactivity.Details{"volume_ml": 100, "leftover_ml": 5}, domainactivity.Details{"volume_ml": 100, "leftover_ml": 10}, true, true},
-			{"follow-up finished after leftover", domainactivity.Details{"volume_ml": 100, "leftover_ml": 10}, domainactivity.Details{"volume_ml": 100, "leftover_ml": 10, "outcome": "finished", "expired_ml": 0}, true, false},
-			{"overwrite outcome", domainactivity.Details{"outcome": "finished", "expired_ml": 0}, domainactivity.Details{"outcome": "expired", "expired_ml": 20}, true, true},
-			{"identical repeat", domainactivity.Details{"leftover_ml": 10}, domainactivity.Details{"leftover_ml": 10}, false, false},
-		} {
-			t.Run(tt.name, func(t *testing.T) {
-				service := &mcpActivityServiceStub{reported: &domainactivity.FeedingReportResult{
-					Activity: domainactivity.Activity{ID: "feeding-1", SpaceID: spaceID, Kind: "feeding", Details: tt.next}, Previous: tt.previous, Changed: tt.changed,
-				}}
-				got, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{
-					Space: "Baby", FeedingID: "feeding-1", FeedingTime: "2026-11-05T08:00:00+07:00", LeftoverML: &ten,
-				})
-				if err != nil {
-					t.Fatalf("report: %v", err)
-				}
-				if got.Activity.ID != "feeding-1" || got.Corrected != tt.want {
-					t.Fatalf("output = %+v, want corrected %v", got, tt.want)
-				}
-				in := service.reportInput
-				if in.Space != spaceID || in.FeedingID != "feeding-1" || !in.MessageAt.Equal(messageAt) || in.LeftoverML == nil || *in.LeftoverML != 10 ||
-					in.FeedingTime == nil || !in.FeedingTime.Equal(time.Date(2026, 11, 5, 1, 0, 0, 0, time.UTC)) {
-					t.Fatalf("service input = %+v", in)
-				}
-			})
-		}
+		assertFeedingLeftoverSuccess(t, spaceID, messageAt, ten)
 	})
 	t.Run("day summary", func(t *testing.T) {
-		for _, tt := range []struct {
-			name    string
-			summary *domainactivity.FeedingDaySummary
-		}{
-			{"available", &domainactivity.FeedingDaySummary{Date: "2026-11-05", FeedingCount: 1, PreparedML: 100, DrunkML: 90, PendingML: 10}},
-			{"unavailable", nil},
-		} {
-			t.Run(tt.name, func(t *testing.T) {
-				service := &mcpActivityServiceStub{reported: &domainactivity.FeedingReportResult{DaySummary: tt.summary}}
-				out, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
-				if err != nil {
-					t.Fatalf("report: %v", err)
-				}
-				if out.DaySummary != tt.summary {
-					t.Errorf("day summary = %+v, want %+v", out.DaySummary, tt.summary)
-				}
-				data, err := json.Marshal(out)
-				if err != nil {
-					t.Fatalf("marshal report: %v", err)
-				}
-				var fields map[string]json.RawMessage
-				if err := json.Unmarshal(data, &fields); err != nil {
-					t.Fatalf("decode report: %v", err)
-				}
-				if _, present := fields["day_summary"]; present != (tt.summary != nil) {
-					t.Errorf("day_summary presence = %t, want %t", present, tt.summary != nil)
-				}
-			})
-		}
+		assertFeedingDaySummary(t, spaceID, messageAt, ten)
 	})
 	t.Run("target errors", func(t *testing.T) {
-		wib := time.FixedZone("WIB", 7*3600)
-		vol := 120
-		for _, tt := range []struct{ reason, code string }{{"ambiguous", "ambiguous_feeding"}, {"none", "no_feeding_match"}} {
-			service := &mcpActivityServiceStub{reportErr: &domainactivity.FeedingTargetError{Reason: tt.reason, Candidates: []domainactivity.FeedingCandidate{
-				{ID: "feed-aaa", OccurredAt: time.Date(2026, 11, 5, 8, 5, 0, 0, wib), VolumeML: &vol, Open: true},
-				{ID: "feed-bbb", OccurredAt: time.Date(2026, 11, 5, 9, 30, 0, 0, wib)},
-			}}}
-			_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
-			var mapped *MCPError
-			if !errors.As(err, &mapped) || mapped.Code != tt.code {
-				t.Fatalf("%s: error = %v", tt.reason, err)
-			}
-			for _, want := range []string{"feed-aaa, 05/11 08:05 WIB, 120 ml, open", "feed-bbb, 05/11 09:30 WIB, volume unknown, closed", "feeding_id", "ask the user"} {
-				if !strings.Contains(strings.ToLower(mapped.Message), strings.ToLower(want)) {
-					t.Fatalf("%s: message %q lacks %q", tt.reason, mapped.Message, want)
-				}
-			}
-		}
+		assertFeedingTargetErrors(t, spaceID, messageAt, ten)
 	})
 	t.Run("missing message time", func(t *testing.T) {
-		service := &mcpActivityServiceStub{}
-		_, err := FeedingLeftoverReport(mcpExternalContext(), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
-		var mapped *MCPError
-		if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.reportCalls != 0 {
-			t.Fatalf("error = %v calls = %d", err, service.reportCalls)
-		}
+		assertFeedingMissingMessageTime(t, spaceID, messageAt, ten)
 	})
 	t.Run("unparseable feeding_time", func(t *testing.T) {
-		service := &mcpActivityServiceStub{}
-		_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", FeedingTime: "yesterday", LeftoverML: &ten})
-		var mapped *MCPError
-		if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.reportCalls != 0 {
-			t.Fatalf("error = %v calls = %d", err, service.reportCalls)
-		}
+		assertFeedingUnparseableTime(t, spaceID, messageAt, ten)
 	})
 	t.Run("bad outcome reaches service validation", func(t *testing.T) {
-		service := &mcpActivityServiceStub{reportErr: &serviceauthorization.ValidationError{Field: "outcome", Reason: "must be finished or expired"}}
-		_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", Outcome: "spilled"})
-		var mapped *MCPError
-		if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.reportCalls != 1 || service.reportInput.Outcome != "spilled" {
-			t.Fatalf("error = %v calls = %d input = %+v", err, service.reportCalls, service.reportInput)
-		}
+		assertFeedingBadOutcome(t, spaceID, messageAt, ten)
 	})
 	t.Run("other errors mapped", func(t *testing.T) {
-		service := &mcpActivityServiceStub{reportErr: errors.New("boom")}
+		assertFeedingOtherErrorsMapped(t, spaceID, messageAt, ten)
+	})
+}
+
+func assertFeedingLeftoverSuccess(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	for _, tt := range []struct {
+		name           string
+		previous, next domainactivity.Details
+		changed        bool
+		want           bool
+	}{
+		{"first report", domainactivity.Details{"volume_ml": 100}, domainactivity.Details{"volume_ml": 100, "leftover_ml": 10}, true, false},
+		{"overwrite", domainactivity.Details{"volume_ml": 100, "leftover_ml": 5}, domainactivity.Details{"volume_ml": 100, "leftover_ml": 10}, true, true},
+		{"follow-up finished after leftover", domainactivity.Details{"volume_ml": 100, "leftover_ml": 10}, domainactivity.Details{"volume_ml": 100, "leftover_ml": 10, "outcome": "finished", "expired_ml": 0}, true, false},
+		{"overwrite outcome", domainactivity.Details{"outcome": "finished", "expired_ml": 0}, domainactivity.Details{"outcome": "expired", "expired_ml": 20}, true, true},
+		{"identical repeat", domainactivity.Details{"leftover_ml": 10}, domainactivity.Details{"leftover_ml": 10}, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			service := &mcpActivityServiceStub{reported: &domainactivity.FeedingReportResult{
+				Activity: domainactivity.Activity{ID: "feeding-1", SpaceID: spaceID, Kind: "feeding", Details: tt.next}, Previous: tt.previous, Changed: tt.changed,
+			}}
+			got, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{
+				Space: "Baby", FeedingID: "feeding-1", FeedingTime: "2026-11-05T08:00:00+07:00", LeftoverML: &ten,
+			})
+			if err != nil {
+				t.Fatalf("report: %v", err)
+			}
+			if got.Activity.ID != "feeding-1" || got.Corrected != tt.want {
+				t.Fatalf("output = %+v, want corrected %v", got, tt.want)
+			}
+			in := service.reportInput
+			if in.Space != spaceID || in.FeedingID != "feeding-1" || !in.MessageAt.Equal(messageAt) || in.LeftoverML == nil || *in.LeftoverML != 10 ||
+				in.FeedingTime == nil || !in.FeedingTime.Equal(time.Date(2026, 11, 5, 1, 0, 0, 0, time.UTC)) {
+				t.Fatalf("service input = %+v", in)
+			}
+		})
+	}
+}
+
+func assertFeedingDaySummary(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	for _, tt := range []struct {
+		name    string
+		summary *domainactivity.FeedingDaySummary
+	}{
+		{"available", &domainactivity.FeedingDaySummary{Date: "2026-11-05", FeedingCount: 1, PreparedML: 100, DrunkML: 90, PendingML: 10}},
+		{"unavailable", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assertFeedingDaySummaryCase(t, spaceID, messageAt, ten, tt.summary)
+		})
+	}
+}
+
+func assertFeedingDaySummaryCase(t *testing.T, spaceID string, messageAt time.Time, ten int, summary *domainactivity.FeedingDaySummary) {
+	t.Helper()
+	service := &mcpActivityServiceStub{reported: &domainactivity.FeedingReportResult{DaySummary: summary}}
+	out, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	if out.DaySummary != summary {
+		t.Errorf("day summary = %+v, want %+v", out.DaySummary, summary)
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+	if _, present := fields["day_summary"]; present != (summary != nil) {
+		t.Errorf("day_summary presence = %t, want %t", present, summary != nil)
+	}
+}
+
+func assertFeedingTargetErrors(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	wib := time.FixedZone("WIB", 7*3600)
+	vol := 120
+	for _, tt := range []struct{ reason, code string }{{"ambiguous", "ambiguous_feeding"}, {"none", "no_feeding_match"}} {
+		service := &mcpActivityServiceStub{reportErr: &domainactivity.FeedingTargetError{Reason: tt.reason, Candidates: []domainactivity.FeedingCandidate{
+			{ID: "feed-aaa", OccurredAt: time.Date(2026, 11, 5, 8, 5, 0, 0, wib), VolumeML: &vol, Open: true},
+			{ID: "feed-bbb", OccurredAt: time.Date(2026, 11, 5, 9, 30, 0, 0, wib)},
+		}}}
 		_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
 		var mapped *MCPError
-		if !errors.As(err, &mapped) || mapped.Code != "internal" {
-			t.Fatalf("error = %v", err)
+		if !errors.As(err, &mapped) || mapped.Code != tt.code {
+			t.Fatalf("%s: error = %v", tt.reason, err)
 		}
-	})
+		for _, want := range []string{"feed-aaa, 05/11 08:05 WIB, 120 ml, open", "feed-bbb, 05/11 09:30 WIB, volume unknown, closed", "feeding_id", "ask the user"} {
+			if !strings.Contains(strings.ToLower(mapped.Message), strings.ToLower(want)) {
+				t.Fatalf("%s: message %q lacks %q", tt.reason, mapped.Message, want)
+			}
+		}
+	}
+}
+
+func assertFeedingMissingMessageTime(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	service := &mcpActivityServiceStub{}
+	_, err := FeedingLeftoverReport(mcpExternalContext(), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
+	var mapped *MCPError
+	if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.reportCalls != 0 {
+		t.Fatalf("error = %v calls = %d", err, service.reportCalls)
+	}
+}
+
+func assertFeedingUnparseableTime(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	service := &mcpActivityServiceStub{}
+	_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", FeedingTime: "yesterday", LeftoverML: &ten})
+	var mapped *MCPError
+	if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.reportCalls != 0 {
+		t.Fatalf("error = %v calls = %d", err, service.reportCalls)
+	}
+}
+
+func assertFeedingBadOutcome(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	service := &mcpActivityServiceStub{reportErr: &serviceauthorization.ValidationError{Field: "outcome", Reason: "must be finished or expired"}}
+	_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", Outcome: "spilled"})
+	var mapped *MCPError
+	if !errors.As(err, &mapped) || mapped.Code != "invalid_input" || service.reportCalls != 1 || service.reportInput.Outcome != "spilled" {
+		t.Fatalf("error = %v calls = %d input = %+v", err, service.reportCalls, service.reportInput)
+	}
+}
+
+func assertFeedingOtherErrorsMapped(t *testing.T, spaceID string, messageAt time.Time, ten int) {
+	t.Helper()
+	service := &mcpActivityServiceStub{reportErr: errors.New("boom")}
+	_, err := FeedingLeftoverReport(feedingReportContext(messageAt), feedingReportResolver(spaceID), service, FeedingLeftoverReportInput{Space: "Baby", LeftoverML: &ten})
+	var mapped *MCPError
+	if !errors.As(err, &mapped) || mapped.Code != "internal" {
+		t.Fatalf("error = %v", err)
+	}
 }
 
 func TestActivityCreatePassesDetailsAndSubject(t *testing.T) {

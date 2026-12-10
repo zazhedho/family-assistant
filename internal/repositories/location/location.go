@@ -112,66 +112,47 @@ func (r *repo) FailActiveSyncJobs(ctx context.Context, message string) error {
 }
 
 func (r *repo) upsert(ctx context.Context, conflictColumn string, values any) error {
-	now := time.Now()
-
 	switch items := values.(type) {
 	case []domainlocation.Province:
-		for i := range items {
-			if items[i].ID == "" {
-				items[i].ID = utils.CreateUUID()
-			}
-			if items[i].CreatedAt.IsZero() {
-				items[i].CreatedAt = now
-			}
-			items[i].UpdatedAt = &now
-		}
-		return r.DB.WithContext(ctx).Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: conflictColumn}},
-			DoUpdates: clause.AssignmentColumns([]string{"name", "updated_at", "deleted_at"}),
-		}).Create(&items).Error
+		return upsertRows(ctx, r, conflictColumn, items, []string{"name", "updated_at", "deleted_at"},
+			func(p *domainlocation.Province) (*string, *time.Time, **time.Time) {
+				return &p.ID, &p.CreatedAt, &p.UpdatedAt
+			})
 	case []domainlocation.City:
-		for i := range items {
-			if items[i].ID == "" {
-				items[i].ID = utils.CreateUUID()
-			}
-			if items[i].CreatedAt.IsZero() {
-				items[i].CreatedAt = now
-			}
-			items[i].UpdatedAt = &now
-		}
-		return r.DB.WithContext(ctx).Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: conflictColumn}},
-			DoUpdates: clause.AssignmentColumns([]string{"province_code", "name", "updated_at", "deleted_at"}),
-		}).Create(&items).Error
+		return upsertRows(ctx, r, conflictColumn, items, []string{"province_code", "name", "updated_at", "deleted_at"},
+			func(c *domainlocation.City) (*string, *time.Time, **time.Time) {
+				return &c.ID, &c.CreatedAt, &c.UpdatedAt
+			})
 	case []domainlocation.District:
-		for i := range items {
-			if items[i].ID == "" {
-				items[i].ID = utils.CreateUUID()
-			}
-			if items[i].CreatedAt.IsZero() {
-				items[i].CreatedAt = now
-			}
-			items[i].UpdatedAt = &now
-		}
-		return r.DB.WithContext(ctx).Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: conflictColumn}},
-			DoUpdates: clause.AssignmentColumns([]string{"city_code", "name", "updated_at", "deleted_at"}),
-		}).Create(&items).Error
+		return upsertRows(ctx, r, conflictColumn, items, []string{"city_code", "name", "updated_at", "deleted_at"},
+			func(d *domainlocation.District) (*string, *time.Time, **time.Time) {
+				return &d.ID, &d.CreatedAt, &d.UpdatedAt
+			})
 	case []domainlocation.Village:
-		for i := range items {
-			if items[i].ID == "" {
-				items[i].ID = utils.CreateUUID()
-			}
-			if items[i].CreatedAt.IsZero() {
-				items[i].CreatedAt = now
-			}
-			items[i].UpdatedAt = &now
-		}
-		return r.DB.WithContext(ctx).Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: conflictColumn}},
-			DoUpdates: clause.AssignmentColumns([]string{"district_code", "name", "updated_at", "deleted_at"}),
-		}).Create(&items).Error
+		return upsertRows(ctx, r, conflictColumn, items, []string{"district_code", "name", "updated_at", "deleted_at"},
+			func(v *domainlocation.Village) (*string, *time.Time, **time.Time) {
+				return &v.ID, &v.CreatedAt, &v.UpdatedAt
+			})
 	default:
 		return nil
 	}
+}
+
+// upsertRows fills missing ids and timestamps, then upserts items on conflictColumn.
+func upsertRows[T any](ctx context.Context, r *repo, conflictColumn string, items []T, updateColumns []string, fields func(*T) (*string, *time.Time, **time.Time)) error {
+	now := time.Now()
+	for i := range items {
+		id, createdAt, updatedAt := fields(&items[i])
+		if *id == "" {
+			*id = utils.CreateUUID()
+		}
+		if createdAt.IsZero() {
+			*createdAt = now
+		}
+		*updatedAt = &now
+	}
+	return r.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: conflictColumn}},
+		DoUpdates: clause.AssignmentColumns(updateColumns),
+	}).Create(&items).Error
 }

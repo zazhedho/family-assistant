@@ -3,6 +3,7 @@ package repositorylocation
 import (
 	"context"
 	domainlocation "family-assistant/internal/domain/location"
+	interfacelocation "family-assistant/internal/interfaces/location"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -32,6 +33,13 @@ func TestLocationRepositoryDryRunReadsAndWrites(t *testing.T) {
 	repo := NewLocationRepo(newDryRunDB(t))
 	ctx := context.Background()
 
+	checkLocationReads(t, ctx, repo)
+	checkLocationUpserts(t, ctx, repo)
+	checkSyncJobWrites(t, ctx, repo)
+}
+
+func checkLocationReads(t *testing.T, ctx context.Context, repo interfacelocation.RepoLocationInterface) {
+	t.Helper()
 	if _, err := repo.ListProvinces(ctx); err != nil {
 		t.Fatalf("list provinces: %v", err)
 	}
@@ -53,7 +61,10 @@ func TestLocationRepositoryDryRunReadsAndWrites(t *testing.T) {
 	if _, err := repo.GetDistrictByCode(ctx, "317101"); err != nil {
 		t.Fatalf("get district: %v", err)
 	}
+}
 
+func checkLocationUpserts(t *testing.T, ctx context.Context, repo interfacelocation.RepoLocationInterface) {
+	t.Helper()
 	if err := repo.UpsertProvinces(ctx, []domainlocation.Province{{Code: "31", Name: "DKI Jakarta"}}); err != nil {
 		t.Fatalf("upsert provinces: %v", err)
 	}
@@ -66,7 +77,10 @@ func TestLocationRepositoryDryRunReadsAndWrites(t *testing.T) {
 	if err := repo.UpsertVillages(ctx, []domainlocation.Village{{Code: "31710101", DistrictCode: "317101", Name: "Tebet Barat"}}); err != nil {
 		t.Fatalf("upsert villages: %v", err)
 	}
+}
 
+func checkSyncJobWrites(t *testing.T, ctx context.Context, repo interfacelocation.RepoLocationInterface) {
+	t.Helper()
 	job := &domainlocation.SyncJob{ID: "job-1", Status: "queued"}
 	if err := repo.CreateSyncJob(ctx, job); err != nil {
 		t.Fatalf("create sync job: %v", err)

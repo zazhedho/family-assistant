@@ -217,24 +217,34 @@ func toInt(v any) (int, bool) {
 // MaxDetailsNumber bounds the absolute value of every number in details.
 const MaxDetailsNumber = 1e15
 
+func mapWithinBound(m map[string]any) bool {
+	for _, item := range m {
+		if !numbersWithinBound(item) {
+			return false
+		}
+	}
+	return true
+}
+
+func sliceWithinBound(l []any) bool {
+	for _, item := range l {
+		if !numbersWithinBound(item) {
+			return false
+		}
+	}
+	return true
+}
+
 // numbersWithinBound walks nested maps and slices and reports whether every
 // number has an absolute value of at most MaxDetailsNumber.
 func numbersWithinBound(v any) bool {
 	switch n := v.(type) {
 	case map[string]any:
-		for _, item := range n {
-			if !numbersWithinBound(item) {
-				return false
-			}
-		}
+		return mapWithinBound(n)
 	case Details:
 		return numbersWithinBound(map[string]any(n))
 	case []any:
-		for _, item := range n {
-			if !numbersWithinBound(item) {
-				return false
-			}
-		}
+		return sliceWithinBound(n)
 	case int:
 		return n >= -MaxDetailsNumber && n <= MaxDetailsNumber
 	case int64:

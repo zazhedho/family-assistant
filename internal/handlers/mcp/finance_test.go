@@ -390,17 +390,18 @@ func TestFinanceToolsAreSkippedWithoutService(t *testing.T) {
 
 func TestFinanceToolDescriptionsCarryRules(t *testing.T) {
 	for _, tool := range financeTools(t, ToolServices{Finance: &mcpFinanceServiceStub{}}) {
-		for _, want := range []string{"finance Space", "list tool", "Never invent ids", "rupiah with up to two decimals"} {
-			if !strings.Contains(tool.Description, want) {
-				t.Errorf("%s description lacks %q", tool.Name, want)
-			}
-		}
+		assertFinanceDescriptionHas(t, tool, "finance Space", "list tool", "Never invent ids", "rupiah with up to two decimals")
 		if (strings.HasPrefix(tool.Name, "finance_account_") || strings.HasPrefix(tool.Name, "finance_category_")) && !strings.HasSuffix(tool.Name, "_list") {
-			for _, want := range []string{"owner or admin", "ask an admin", "case-insensitive", "archive via the update tool"} {
-				if !strings.Contains(tool.Description, want) {
-					t.Errorf("%s description lacks %q", tool.Name, want)
-				}
-			}
+			assertFinanceDescriptionHas(t, tool, "owner or admin", "ask an admin", "case-insensitive", "archive via the update tool")
+		}
+	}
+}
+
+func assertFinanceDescriptionHas(t *testing.T, tool financeToolInfo, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("%s description lacks %q", tool.Name, want)
 		}
 	}
 }

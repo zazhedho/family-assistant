@@ -267,6 +267,15 @@ func setupAdultArchitecture(t *testing.T, httpURL, mcpURL, key string) adultArch
 
 func assertReminderAndActivityFlow(t *testing.T, db *gorm.DB, httpURL, mcpURL, key string, adult adultArchitectureState) {
 	t.Helper()
+	sharedReminder := assertReminderFlow(t, mcpURL, key, adult)
+	assertActivityFlow(t, mcpURL, key, adult)
+	assertForbiddenAndHiddenRequests(t, httpURL, mcpURL, key, adult)
+	assertReminderAudit(t, db, adult, sharedReminder)
+	assertReminderPersistedAndIsolation(t, db, httpURL, adult, sharedReminder)
+}
+
+func assertReminderFlow(t *testing.T, mcpURL, key string, adult adultArchitectureState) mcpReminderOutput {
+	t.Helper()
 	personalReminder := decodeReminder(t, callMCPTool(t, mcpURL, adult.profile, key, "reminder_create", map[string]any{
 		"title": "Personal note", "scheduled_at": "2026-09-21T08:00:00Z",
 	}))
@@ -292,7 +301,11 @@ func assertReminderAndActivityFlow(t *testing.T, db *gorm.DB, httpURL, mcpURL, k
 	if sharedList.IsError || !hasReminder(sharedReminderOutput.Reminders, sharedReminder.ID) {
 		t.Fatalf("shared reminder list = %+v", sharedList)
 	}
+	return sharedReminder
+}
 
+func assertActivityFlow(t *testing.T, mcpURL, key string, adult adultArchitectureState) {
+	t.Helper()
 	activityCreated := callMCPTool(t, mcpURL, adult.profile, key, "activity_create", map[string]any{
 		"space": adult.sharedOne.ID, "kind": "breastfeeding", "note": "10 minutes left side", "occurred_at": "2026-09-22T08:30:00Z",
 	})
@@ -317,7 +330,10 @@ func assertReminderAndActivityFlow(t *testing.T, db *gorm.DB, httpURL, mcpURL, k
 	if activityList.IsError || !hasActivity(activityListOutput.Activities, activity.ID) {
 		t.Fatalf("activity_list = %+v/%+v", activityList, activityListOutput)
 	}
+}
 
+func assertForbiddenAndHiddenRequests(t *testing.T, httpURL, mcpURL, key string, adult adultArchitectureState) {
+	t.Helper()
 	if status, _ := requestJSON(t, httpURL, http.MethodPost, "/api/reminders", adult.adultTwo.Token, map[string]any{
 		"space_id": adult.sharedOne.ID, "title": "Viewer must not create", "scheduled_at": "2026-09-23T08:00:00Z",
 	}); status != http.StatusForbidden {
@@ -329,7 +345,10 @@ func assertReminderAndActivityFlow(t *testing.T, db *gorm.DB, httpURL, mcpURL, k
 	if status, _ := requestJSON(t, httpURL, http.MethodGet, "/api/reminders?space_id="+adult.personalOne.SpaceID, adult.adultTwo.Token, nil); status != http.StatusNotFound {
 		t.Fatalf("cross-Space list status = %d, want %d", status, http.StatusNotFound)
 	}
+}
 
+func assertReminderAudit(t *testing.T, db *gorm.DB, adult adultArchitectureState, sharedReminder mcpReminderOutput) {
+	t.Helper()
 	var auditRow struct {
 		ActorUserID string
 		Action      string
@@ -357,7 +376,10 @@ func assertReminderAndActivityFlow(t *testing.T, db *gorm.DB, httpURL, mcpURL, k
 			t.Errorf("audit metadata[%q] = %v, want %q", key, metadata[key], want)
 		}
 	}
+}
 
+func assertReminderPersistedAndIsolation(t *testing.T, db *gorm.DB, httpURL string, adult adultArchitectureState, sharedReminder mcpReminderOutput) {
+	t.Helper()
 	var persisted struct {
 		SpaceID string
 		Status  string
@@ -376,7 +398,6 @@ func assertReminderAndActivityFlow(t *testing.T, db *gorm.DB, httpURL, mcpURL, k
 		t.Fatalf("Space isolation after invitation = %+v", updatedSpaces)
 	}
 }
-
 func assertProfileSpaceList(t *testing.T, serverURL, key, profile, spaceID string) {
 	t.Helper()
 	result := callMCPTool(t, serverURL, profile, key, "space_list", map[string]any{})

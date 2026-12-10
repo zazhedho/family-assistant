@@ -39,212 +39,239 @@ func TestReminderReplaceKeyAgainstPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	repo := reminderRepo.NewRepository(db)
-	ctx := context.Background()
-	base := time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour)
-	now := time.Now().UTC().Truncate(time.Millisecond)
+	e := &replaceEnv{
+		db:   db,
+		repo: reminderRepo.NewRepository(db),
+		ctx:  context.Background(),
+		base: time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour),
+		now:  time.Now().UTC().Truncate(time.Millisecond),
+	}
 
-	newReminder := func(f replaceFixture, key *string, at time.Time) *domainreminder.Reminder {
-		return &domainreminder.Reminder{
-			SpaceID:           f.spaceID,
-			CreatedByMemberID: f.memberID,
-			Title:             "care",
-			ScheduledAt:       at,
-			Status:            domainreminder.StatusPending,
-			ReplaceKey:        key,
+	t.Run("replaced", e.testReplaced)
+	t.Run("kept_existing", e.testKeptExisting)
+	t.Run("completes_sent", e.testCompletesSent)
+	t.Run("isolation", e.testIsolation)
+	t.Run("concurrent", e.testConcurrent)
+}
+
+type replaceEnv struct {
+	db   *gorm.DB
+	repo interface {
+		CreateReplacing(context.Context, *domainreminder.Reminder, time.Time) (domainreminder.ReplaceResult, error)
+	}
+	ctx  context.Context
+	base time.Time
+	now  time.Time
+}
+
+func (e *replaceEnv) newReminder(f replaceFixture, key *string, at time.Time) *domainreminder.Reminder {
+	return &domainreminder.Reminder{
+		SpaceID:           f.spaceID,
+		CreatedByMemberID: f.memberID,
+		Title:             "care",
+		ScheduledAt:       at,
+		Status:            domainreminder.StatusPending,
+		ReplaceKey:        key,
+	}
+}
+
+func (e *replaceEnv) pendingIDs(t *testing.T, f replaceFixture, key string) []string {
+	t.Helper()
+	var ids []string
+	if err := e.db.Raw(`SELECT id FROM reminders WHERE space_id = ? AND replace_key = ? AND status = 'PENDING' AND deleted_at IS NULL`, f.spaceID, key).Scan(&ids).Error; err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func (e *replaceEnv) reminderRowState(t *testing.T, id string) (string, bool, bool) {
+	t.Helper()
+	var status string
+	var completed, deleted bool
+	if err := e.db.Raw(`SELECT status, completed_at IS NOT NULL, deleted_at IS NOT NULL FROM reminders WHERE id = ?`, id).Row().Scan(&status, &completed, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	return status, completed, deleted
+}
+
+func (e *replaceEnv) nullKeyPending(t *testing.T, spaceID string) int64 {
+	t.Helper()
+	var nullPending int64
+	if err := e.db.Raw(`SELECT COUNT(*) FROM reminders WHERE space_id = ? AND replace_key IS NULL AND status = 'PENDING' AND deleted_at IS NULL`, spaceID).Scan(&nullPending).Error; err != nil {
+		t.Fatal(err)
+	}
+	return nullPending
+}
+
+func wantReplaceOutcome(t *testing.T, label string, got domainreminder.ReplaceResult, err error, want domainreminder.ReplaceOutcome, wantText string) {
+	t.Helper()
+	if err != nil || got.Outcome != want {
+		t.Fatalf("%s = %+v, %v; want %s", label, got, err, wantText)
+	}
+}
+
+func (e *replaceEnv) testReplaced(t *testing.T) {
+	f := seedReplaceFixture(t, e.db, "replaced")
+	key := "care-replaced"
+	first, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &key, e.base), e.now)
+	wantReplaceOutcome(t, "first", first, err, domainreminder.ReplaceOutcomeCreated, "created")
+	second, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &key, e.base.Add(time.Hour)), e.now)
+	wantReplaceOutcome(t, "second", second, err, domainreminder.ReplaceOutcomeReplaced, "replaced")
+	if len(second.Replaced) != 1 || second.Replaced[0].ID != first.Reminder.ID {
+		t.Fatalf("replaced = %+v, want only the first reminder", second.Replaced)
+	}
+	ids := e.pendingIDs(t, f, key)
+	if len(ids) != 1 || ids[0] != second.Reminder.ID {
+		t.Fatalf("pending ids = %v, want only %s", ids, second.Reminder.ID)
+	}
+	var status string
+	var deleted bool
+	if err := e.db.Raw(`SELECT status, deleted_at IS NOT NULL FROM reminders WHERE id = ?`, first.Reminder.ID).Row().Scan(&status, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if status != "CANCELLED" || !deleted {
+		t.Fatalf("old row status=%s deleted=%v, want CANCELLED and soft-deleted", status, deleted)
+	}
+}
+
+func (e *replaceEnv) testKeptExisting(t *testing.T) {
+	f := seedReplaceFixture(t, e.db, "kept")
+	key := "care-kept"
+	later, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &key, e.base.Add(2*time.Hour)), e.now)
+	wantReplaceOutcome(t, "later", later, err, domainreminder.ReplaceOutcomeCreated, "created")
+	earlier, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &key, e.base), e.now)
+	wantReplaceOutcome(t, "earlier", earlier, err, domainreminder.ReplaceOutcomeKeptExisting, "kept_existing")
+	if earlier.Reminder == nil || earlier.Reminder.ID != later.Reminder.ID {
+		t.Fatalf("kept reminder = %+v, want %s", earlier.Reminder, later.Reminder.ID)
+	}
+	var total int64
+	if err := e.db.Raw(`SELECT COUNT(*) FROM reminders WHERE space_id = ? AND replace_key = ?`, f.spaceID, key).Scan(&total).Error; err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 {
+		t.Fatalf("rows = %d, want 1 (nothing inserted)", total)
+	}
+	if ids := e.pendingIDs(t, f, key); len(ids) != 1 || ids[0] != later.Reminder.ID {
+		t.Fatalf("pending ids = %v, want only %s", ids, later.Reminder.ID)
+	}
+}
+
+func (e *replaceEnv) testCompletesSent(t *testing.T) {
+	f := seedReplaceFixture(t, e.db, "sent")
+	key := "care-sent"
+	other := "care-sent-other"
+	sent, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &key, e.base), e.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSent, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &other, e.base), e.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Exec(`UPDATE reminders SET status = 'SENT', notified_at = ? WHERE id IN ?`, e.now, []string{sent.Reminder.ID, otherSent.Reminder.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.repo.CreateReplacing(e.ctx, e.newReminder(f, &key, e.base.Add(4*time.Hour)), e.now)
+	wantReplaceOutcome(t, "next", next, err, domainreminder.ReplaceOutcomeCreated, "created")
+	if len(next.Completed) != 1 || next.Completed[0].ID != sent.Reminder.ID {
+		t.Fatalf("completed = %+v, want only %s", next.Completed, sent.Reminder.ID)
+	}
+	if status, completed, deleted := e.reminderRowState(t, sent.Reminder.ID); status != "COMPLETED" || !completed || deleted {
+		t.Fatalf("sent row status=%s completed=%v deleted=%v, want COMPLETED, not deleted", status, completed, deleted)
+	}
+	if status, completed, _ := e.reminderRowState(t, otherSent.Reminder.ID); status != "SENT" || completed {
+		t.Fatalf("other-key row status=%s completed=%v, want untouched SENT", status, completed)
+	}
+}
+
+func (e *replaceEnv) testIsolation(t *testing.T) {
+	a := seedReplaceFixture(t, e.db, "iso-a")
+	b := seedReplaceFixture(t, e.db, "iso-b")
+	key := "care-iso"
+	inA, err := e.repo.CreateReplacing(e.ctx, e.newReminder(a, &key, e.base), e.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inB, err := e.repo.CreateReplacing(e.ctx, e.newReminder(b, &key, e.base), e.now)
+	wantReplaceOutcome(t, "other space", inB, err, domainreminder.ReplaceOutcomeCreated, "created")
+	nullOne, err := e.repo.CreateReplacing(e.ctx, e.newReminder(a, nil, e.base), e.now)
+	wantReplaceOutcome(t, "null key one", nullOne, err, domainreminder.ReplaceOutcomeNone, "none")
+	nullTwo, err := e.repo.CreateReplacing(e.ctx, e.newReminder(a, nil, e.base), e.now)
+	wantReplaceOutcome(t, "null key two", nullTwo, err, domainreminder.ReplaceOutcomeNone, "none")
+	replacement, err := e.repo.CreateReplacing(e.ctx, e.newReminder(a, &key, e.base.Add(time.Hour)), e.now)
+	wantReplaceOutcome(t, "replacement", replacement, err, domainreminder.ReplaceOutcomeReplaced, "replaced")
+	if len(replacement.Replaced) != 1 || replacement.Replaced[0].ID != inA.Reminder.ID {
+		t.Fatalf("replaced = %+v, want only space A's first reminder", replacement.Replaced)
+	}
+	if ids := e.pendingIDs(t, b, key); len(ids) != 1 || ids[0] != inB.Reminder.ID {
+		t.Fatalf("space B pending = %v, want untouched %s", ids, inB.Reminder.ID)
+	}
+	if nullPending := e.nullKeyPending(t, a.spaceID); nullPending != 2 {
+		t.Fatalf("null-key pending rows = %d, want 2 untouched", nullPending)
+	}
+}
+
+func (e *replaceEnv) testConcurrent(t *testing.T) {
+	f := seedReplaceFixture(t, e.db, "concurrent")
+	const workers = 4
+	key := "care-concurrent"
+	latest := e.base.Add(workers * time.Hour)
+	errs := e.runConcurrentReplaces(f, key, workers)
+
+	for i, err := range errs {
+		if err != nil && !errors.Is(err, domainreminder.ErrReplaceKeyConflict) {
+			t.Fatalf("worker %d: unexpected error %v", i, err)
 		}
 	}
-	pendingIDs := func(t *testing.T, f replaceFixture, key string) []string {
-		t.Helper()
-		var ids []string
-		if err := db.Raw(`SELECT id FROM reminders WHERE space_id = ? AND replace_key = ? AND status = 'PENDING' AND deleted_at IS NULL`, f.spaceID, key).Scan(&ids).Error; err != nil {
-			t.Fatal(err)
-		}
-		return ids
+	var rows []domainreminder.Reminder
+	if err := e.db.Where("space_id = ? AND replace_key = ? AND status = ?", f.spaceID, key, domainreminder.StatusPending).Find(&rows).Error; err != nil {
+		t.Fatal(err)
 	}
-	strPtr := func(s string) *string { return &s }
+	if len(rows) != 1 {
+		t.Fatalf("pending non-deleted rows = %d, want exactly 1 (errs=%v)", len(rows), errs)
+	}
+	// A worker that exhausts its single retry returns ErrReplaceKeyConflict
+	// and writes nothing, so the latest time only survives when its worker
+	// succeeded. In every case the survivor must not be earlier than any
+	// successful worker's time.
+	maxSucceeded := e.maxSucceededAt(errs)
+	if rows[0].ScheduledAt.Before(maxSucceeded) {
+		t.Fatalf("surviving row scheduled_at = %s, earlier than successful worker at %s (errs=%v)", rows[0].ScheduledAt, maxSucceeded, errs)
+	}
+	if errs[workers-1] == nil && !rows[0].ScheduledAt.Equal(latest) {
+		t.Fatalf("latest worker succeeded but survivor = %s, want %s", rows[0].ScheduledAt, latest)
+	}
+}
 
-	t.Run("replaced", func(t *testing.T) {
-		f := seedReplaceFixture(t, db, "replaced")
-		key := "care-replaced"
-		first, err := repo.CreateReplacing(ctx, newReminder(f, &key, base), now)
-		if err != nil || first.Outcome != domainreminder.ReplaceOutcomeCreated {
-			t.Fatalf("first = %+v, %v; want created", first, err)
-		}
-		second, err := repo.CreateReplacing(ctx, newReminder(f, &key, base.Add(time.Hour)), now)
-		if err != nil || second.Outcome != domainreminder.ReplaceOutcomeReplaced {
-			t.Fatalf("second = %+v, %v; want replaced", second, err)
-		}
-		if len(second.Replaced) != 1 || second.Replaced[0].ID != first.Reminder.ID {
-			t.Fatalf("replaced = %+v, want only the first reminder", second.Replaced)
-		}
-		ids := pendingIDs(t, f, key)
-		if len(ids) != 1 || ids[0] != second.Reminder.ID {
-			t.Fatalf("pending ids = %v, want only %s", ids, second.Reminder.ID)
-		}
-		var status string
-		var deleted bool
-		if err := db.Raw(`SELECT status, deleted_at IS NOT NULL FROM reminders WHERE id = ?`, first.Reminder.ID).Row().Scan(&status, &deleted); err != nil {
-			t.Fatal(err)
-		}
-		if status != "CANCELLED" || !deleted {
-			t.Fatalf("old row status=%s deleted=%v, want CANCELLED and soft-deleted", status, deleted)
-		}
-	})
+// runConcurrentReplaces starts all workers together and returns their errors.
+func (e *replaceEnv) runConcurrentReplaces(f replaceFixture, key string, workers int) []error {
+	start := make(chan struct{})
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			k := key
+			r := e.newReminder(f, &k, e.base.Add(time.Duration(i+1)*time.Hour))
+			<-start
+			_, errs[i] = e.repo.CreateReplacing(e.ctx, r, e.now)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	return errs
+}
 
-	t.Run("kept_existing", func(t *testing.T) {
-		f := seedReplaceFixture(t, db, "kept")
-		key := "care-kept"
-		later, err := repo.CreateReplacing(ctx, newReminder(f, &key, base.Add(2*time.Hour)), now)
-		if err != nil || later.Outcome != domainreminder.ReplaceOutcomeCreated {
-			t.Fatalf("later = %+v, %v; want created", later, err)
+func (e *replaceEnv) maxSucceededAt(errs []error) time.Time {
+	var maxSucceeded time.Time
+	for i, err := range errs {
+		at := e.base.Add(time.Duration(i+1) * time.Hour)
+		if err == nil && at.After(maxSucceeded) {
+			maxSucceeded = at
 		}
-		earlier, err := repo.CreateReplacing(ctx, newReminder(f, &key, base), now)
-		if err != nil || earlier.Outcome != domainreminder.ReplaceOutcomeKeptExisting {
-			t.Fatalf("earlier = %+v, %v; want kept_existing", earlier, err)
-		}
-		if earlier.Reminder == nil || earlier.Reminder.ID != later.Reminder.ID {
-			t.Fatalf("kept reminder = %+v, want %s", earlier.Reminder, later.Reminder.ID)
-		}
-		var total int64
-		if err := db.Raw(`SELECT COUNT(*) FROM reminders WHERE space_id = ? AND replace_key = ?`, f.spaceID, key).Scan(&total).Error; err != nil {
-			t.Fatal(err)
-		}
-		if total != 1 {
-			t.Fatalf("rows = %d, want 1 (nothing inserted)", total)
-		}
-		if ids := pendingIDs(t, f, key); len(ids) != 1 || ids[0] != later.Reminder.ID {
-			t.Fatalf("pending ids = %v, want only %s", ids, later.Reminder.ID)
-		}
-	})
-
-	t.Run("completes_sent", func(t *testing.T) {
-		f := seedReplaceFixture(t, db, "sent")
-		key := "care-sent"
-		other := "care-sent-other"
-		sent, err := repo.CreateReplacing(ctx, newReminder(f, &key, base), now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		otherSent, err := repo.CreateReplacing(ctx, newReminder(f, &other, base), now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Exec(`UPDATE reminders SET status = 'SENT', notified_at = ? WHERE id IN ?`, now, []string{sent.Reminder.ID, otherSent.Reminder.ID}).Error; err != nil {
-			t.Fatal(err)
-		}
-		next, err := repo.CreateReplacing(ctx, newReminder(f, &key, base.Add(4*time.Hour)), now)
-		if err != nil || next.Outcome != domainreminder.ReplaceOutcomeCreated {
-			t.Fatalf("next = %+v, %v; want created", next, err)
-		}
-		if len(next.Completed) != 1 || next.Completed[0].ID != sent.Reminder.ID {
-			t.Fatalf("completed = %+v, want only %s", next.Completed, sent.Reminder.ID)
-		}
-		statusOf := func(id string) (string, bool, bool) {
-			var status string
-			var completed, deleted bool
-			if err := db.Raw(`SELECT status, completed_at IS NOT NULL, deleted_at IS NOT NULL FROM reminders WHERE id = ?`, id).Row().Scan(&status, &completed, &deleted); err != nil {
-				t.Fatal(err)
-			}
-			return status, completed, deleted
-		}
-		if status, completed, deleted := statusOf(sent.Reminder.ID); status != "COMPLETED" || !completed || deleted {
-			t.Fatalf("sent row status=%s completed=%v deleted=%v, want COMPLETED, not deleted", status, completed, deleted)
-		}
-		if status, completed, _ := statusOf(otherSent.Reminder.ID); status != "SENT" || completed {
-			t.Fatalf("other-key row status=%s completed=%v, want untouched SENT", status, completed)
-		}
-	})
-
-	t.Run("isolation", func(t *testing.T) {
-		a := seedReplaceFixture(t, db, "iso-a")
-		b := seedReplaceFixture(t, db, "iso-b")
-		key := "care-iso"
-		inA, err := repo.CreateReplacing(ctx, newReminder(a, &key, base), now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		inB, err := repo.CreateReplacing(ctx, newReminder(b, &key, base), now)
-		if err != nil || inB.Outcome != domainreminder.ReplaceOutcomeCreated {
-			t.Fatalf("other space = %+v, %v; want created", inB, err)
-		}
-		nullOne, err := repo.CreateReplacing(ctx, newReminder(a, nil, base), now)
-		if err != nil || nullOne.Outcome != domainreminder.ReplaceOutcomeNone {
-			t.Fatalf("null key one = %+v, %v; want none", nullOne, err)
-		}
-		nullTwo, err := repo.CreateReplacing(ctx, newReminder(a, nil, base), now)
-		if err != nil || nullTwo.Outcome != domainreminder.ReplaceOutcomeNone {
-			t.Fatalf("null key two = %+v, %v; want none", nullTwo, err)
-		}
-		replacement, err := repo.CreateReplacing(ctx, newReminder(a, &key, base.Add(time.Hour)), now)
-		if err != nil || replacement.Outcome != domainreminder.ReplaceOutcomeReplaced {
-			t.Fatalf("replacement = %+v, %v; want replaced", replacement, err)
-		}
-		if len(replacement.Replaced) != 1 || replacement.Replaced[0].ID != inA.Reminder.ID {
-			t.Fatalf("replaced = %+v, want only space A's first reminder", replacement.Replaced)
-		}
-		if ids := pendingIDs(t, b, key); len(ids) != 1 || ids[0] != inB.Reminder.ID {
-			t.Fatalf("space B pending = %v, want untouched %s", ids, inB.Reminder.ID)
-		}
-		var nullPending int64
-		if err := db.Raw(`SELECT COUNT(*) FROM reminders WHERE space_id = ? AND replace_key IS NULL AND status = 'PENDING' AND deleted_at IS NULL`, a.spaceID).Scan(&nullPending).Error; err != nil {
-			t.Fatal(err)
-		}
-		if nullPending != 2 {
-			t.Fatalf("null-key pending rows = %d, want 2 untouched", nullPending)
-		}
-	})
-
-	t.Run("concurrent", func(t *testing.T) {
-		f := seedReplaceFixture(t, db, "concurrent")
-		const workers = 4
-		key := "care-concurrent"
-		latest := base.Add(workers * time.Hour)
-		start := make(chan struct{})
-		errs := make([]error, workers)
-		var wg sync.WaitGroup
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				r := newReminder(f, strPtr(key), base.Add(time.Duration(i+1)*time.Hour))
-				<-start
-				_, errs[i] = repo.CreateReplacing(ctx, r, now)
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-
-		for i, err := range errs {
-			if err != nil && !errors.Is(err, domainreminder.ErrReplaceKeyConflict) {
-				t.Fatalf("worker %d: unexpected error %v", i, err)
-			}
-		}
-		var rows []domainreminder.Reminder
-		if err := db.Where("space_id = ? AND replace_key = ? AND status = ?", f.spaceID, key, domainreminder.StatusPending).Find(&rows).Error; err != nil {
-			t.Fatal(err)
-		}
-		if len(rows) != 1 {
-			t.Fatalf("pending non-deleted rows = %d, want exactly 1 (errs=%v)", len(rows), errs)
-		}
-		// A worker that exhausts its single retry returns ErrReplaceKeyConflict
-		// and writes nothing, so the latest time only survives when its worker
-		// succeeded. In every case the survivor must not be earlier than any
-		// successful worker's time.
-		var maxSucceeded time.Time
-		for i, err := range errs {
-			at := base.Add(time.Duration(i+1) * time.Hour)
-			if err == nil && at.After(maxSucceeded) {
-				maxSucceeded = at
-			}
-		}
-		if rows[0].ScheduledAt.Before(maxSucceeded) {
-			t.Fatalf("surviving row scheduled_at = %s, earlier than successful worker at %s (errs=%v)", rows[0].ScheduledAt, maxSucceeded, errs)
-		}
-		if errs[workers-1] == nil && !rows[0].ScheduledAt.Equal(latest) {
-			t.Fatalf("latest worker succeeded but survivor = %s, want %s", rows[0].ScheduledAt, latest)
-		}
-	})
+	}
+	return maxSucceeded
 }
 
 // seedReplaceFixture creates the minimum prerequisite rows for reminders: a
