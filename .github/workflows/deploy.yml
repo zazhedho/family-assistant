@@ -204,7 +204,7 @@ jobs:
           fi
 
           ready=false
-          for _attempt in {1..30}; do
+          for _attempt in {1..60}; do
             if curl --noproxy '*' -fsS --max-time 5 -o /dev/null http://127.0.0.1:8080/healthcheck; then
               ready=true
               break
