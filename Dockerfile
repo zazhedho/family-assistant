@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o main .
 
 # Stage 2: Create the final image
-FROM alpine:3.24
+FROM alpine:3.25
 
 WORKDIR /app
 
